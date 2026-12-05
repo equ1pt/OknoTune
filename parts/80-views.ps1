@@ -139,6 +139,63 @@ function Invoke-Busy([string]$text, [scriptblock]$work) {
 #endregion
 
 #region Home and questionnaire
+function Get-HomeBottlenecks {
+    $issues = New-Object System.Collections.ArrayList
+    try {
+        if (-not ('WT.Disp' -as [type])) {
+            Add-Type -Namespace WT -Name Disp -MemberDefinition @'
+using System.Runtime.InteropServices;
+[StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+public struct DEVMODE {
+    [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string dmDeviceName;
+    public short dmSpecVersion, dmDriverVersion, dmSize, dmDriverExtra;
+    public int dmFields, dmPositionX, dmPositionY, dmDisplayOrientation, dmDisplayFixedOutput;
+    public short dmColor, dmDuplex, dmYResolution, dmTTOption, dmCollate;
+    [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string dmFormName;
+    public short dmLogPixels;
+    public int dmBitsPerPel, dmPelsWidth, dmPelsHeight, dmDisplayFlags, dmDisplayFrequency;
+    public int dmICMMethod, dmICMIntent, dmMediaType, dmDitherType, dmReserved1, dmReserved2, dmPanningWidth, dmPanningHeight;
+}
+[DllImport("user32.dll", CharSet = CharSet.Unicode)]
+public static extern bool EnumDisplaySettings(string lpszDeviceName, int iModeNum, ref DEVMODE lpDevMode);
+'@ -ErrorAction Stop
+        }
+        $dm = New-Object WT.Disp+DEVMODE
+        $dm.dmSize = [int16][Runtime.InteropServices.Marshal]::SizeOf($dm)
+        if ([WT.Disp]::EnumDisplaySettings($null, -1, [ref]$dm)) {
+            $curW = $dm.dmPelsWidth; $curH = $dm.dmPelsHeight; $curHz = $dm.dmDisplayFrequency; $maxHz = $curHz
+            $i = 0
+            while ([WT.Disp]::EnumDisplaySettings($null, $i, [ref]$dm)) {
+                if ($dm.dmPelsWidth -eq $curW -and $dm.dmPelsHeight -eq $curH -and $dm.dmDisplayFrequency -gt $maxHz) { $maxHz = $dm.dmDisplayFrequency }
+                $i++
+            }
+            if ($curHz -gt 0 -and $curHz -le 60 -and $maxHz -ge 100) {
+                [void]$issues.Add(@{ Text = "Монитор работает на $curHz Гц, хотя поддерживает $maxHz Гц — включите максимум в параметрах экрана."; Action = 'display'; Btn = 'Настройки экрана' })
+            }
+        }
+    } catch {}
+    try {
+        $mem = @(Get-CimInstance Win32_PhysicalMemory -ErrorAction Stop)
+        if ($mem.Count) {
+            $cfg = [int](($mem | Where-Object { $_.ConfiguredClockSpeed -gt 0 } | Measure-Object ConfiguredClockSpeed -Minimum).Minimum)
+            $spd = [int](($mem | Where-Object { $_.Speed -gt 0 } | Measure-Object Speed -Maximum).Maximum)
+            $type = [int]$mem[0].SMBIOSMemoryType
+            if ($cfg -gt 0 -and (($spd -gt $cfg) -or ($type -eq 26 -and $cfg -le 2400) -or ($type -eq 34 -and $cfg -le 4800))) {
+                [void]$issues.Add(@{ Text = "ОЗУ работает на $cfg МГц — возможно, в BIOS не включён профиль XMP/EXPO (потеря до 10–25% FPS)."; Action = $null; Btn = $null })
+            }
+        }
+    } catch {}
+    try {
+        $dsk = Get-CimInstance Win32_LogicalDisk -Filter "DeviceID='$env:SystemDrive'" -ErrorAction Stop
+        if ($dsk -and $dsk.Size -gt 0) {
+            $pct = [int][Math]::Round(100 * ($dsk.Size - $dsk.FreeSpace) / $dsk.Size)
+            if ($pct -ge 85) {
+                [void]$issues.Add(@{ Text = "Системный диск заполнен на $pct% — при заполнении >85% скорость SSD и отклик Windows падают."; Action = 'clean'; Btn = 'Открыть очистку' })
+            }
+        }
+    } catch {}
+    $issues.ToArray()
+}
 function Update-Home {
     $cfg = @($script:Items | Where-Object { -not $_.Appx })
     $on = @($cfg | Where-Object { $_.State -eq 'on' }).Count
@@ -155,6 +212,8 @@ function Update-Home {
         $script:HomeDisk.Text = "$(Format-Size $dsk.FreeSpace) из $(Format-Size $dsk.Size)"
         $script:HomeDiskBar.Maximum = [Math]::Max(1, [double]$dsk.Size)
         $script:HomeDiskBar.Value = [double]($dsk.Size - $dsk.FreeSpace)
+        $pct = $(if ($dsk.Size -gt 0) { 100 * ($dsk.Size - $dsk.FreeSpace) / $dsk.Size } else { 0 })
+        $script:HomeDiskBar.Foreground = Brush $(if ($pct -ge 92) { '#FF7B72' } elseif ($pct -ge 85) { '#F2CC60' } else { '#4F8CFF' })
     } catch { $script:HomeDisk.Text = '—' }
     if ($script:StartupBuilt -and $script:StartupItems) {
         $onSu = @($script:StartupItems | Where-Object { $_.On }).Count
@@ -162,7 +221,7 @@ function Update-Home {
     }
     if (-not $script:HomeHealthDone -and -not $script:BgJobs['homehealth']) {
         $script:HomeStartup.Text = '…'; $script:HomeGpu.Text = '…'; $script:HomeSmart.Text = 'SMART: …'
-        $fns = @('Get-StartupItems', 'Get-ApprovedMap', 'Open-Key', 'Get-RegRaw', 'Resolve-CommandExe', 'Get-AgeMonths', 'Format-Age')
+        $fns = @('Get-StartupItems', 'Get-ApprovedMap', 'Open-Key', 'Get-RegRaw', 'Resolve-CommandExe', 'Get-AgeMonths', 'Format-Age', 'Get-HomeBottlenecks')
         Start-Bg 'homehealth' $fns @{ RunKeys = $script:RunKeys; StartupFolders = $script:StartupFolders; SuOffExt = $SuOffExt } {
             param($sync)
             $su = @(Get-StartupItems)
@@ -194,7 +253,8 @@ function Update-Home {
                     else { $smartCol = '#7EE2A0' }
                 }
             } catch {}
-            @{ SuText = "$suOn активных из $($su.Count)"; GpuText = $gpuTxt; SmartText = $smartTxt; SmartColor = $smartCol }
+            $diag = @(Get-HomeBottlenecks)
+            @{ SuText = "$suOn активных из $($su.Count)"; GpuText = $gpuTxt; SmartText = $smartTxt; SmartColor = $smartCol; Diag = $diag }
         } $null {
             param($s)
             $script:HomeHealthDone = $true
@@ -204,6 +264,31 @@ function Update-Home {
                 $script:HomeGpu.Text = $r.GpuText
                 $script:HomeSmart.Text = $(if ($r.SmartText) { "SMART: $($r.SmartText)" } else { 'SMART: недоступно' })
                 if ($r.SmartColor) { $script:HomeSmart.Foreground = Brush $r.SmartColor }
+                $script:DiagList.Children.Clear()
+                $items = @($r.Diag)
+                if ($items.Count) {
+                    foreach ($it in $items) {
+                        $row = New-Object Windows.Controls.Grid; $row.Margin = '0,2,0,2'
+                        $c1 = New-Object Windows.Controls.ColumnDefinition; $c1.Width = '*'
+                        $c2 = New-Object Windows.Controls.ColumnDefinition; $c2.Width = 'Auto'
+                        [void]$row.ColumnDefinitions.Add($c1); [void]$row.ColumnDefinitions.Add($c2)
+                        $tb = New-Object Windows.Controls.TextBlock; $tb.Text = "•  $($it.Text)"; $tb.Foreground = Brush '#F2CC60'; $tb.FontSize = 12.5; $tb.TextWrapping = 'Wrap'; $tb.VerticalAlignment = 'Center'
+                        [void]$row.Children.Add($tb)
+                        if ($it.Btn -and $it.Action) {
+                            $b = New-AppButton $it.Btn $it.Action 'Warn' {
+                                if ($this.Tag -eq 'display') { Open-Url 'ms-settings:display' }
+                                elseif ($this.Tag -eq 'clean') { Select-Nav 'clean' }
+                            }
+                            $b.Padding = '10,4'; $b.FontSize = 11.5; $b.Margin = '10,0,0,0'
+                            [Windows.Controls.Grid]::SetColumn($b, 1)
+                            [void]$row.Children.Add($b)
+                        }
+                        [void]$script:DiagList.Children.Add($row)
+                    }
+                    $script:DiagBanner.Visibility = 'Visible'
+                } else {
+                    $script:DiagBanner.Visibility = 'Collapsed'
+                }
             } else {
                 $script:HomeStartup.Text = '—'; $script:HomeGpu.Text = '—'; $script:HomeSmart.Text = 'SMART: —'
             }
@@ -214,7 +299,7 @@ function Update-Home {
 function Invoke-Preset([string]$kind) {
     Reset-Toggles
     $extra = switch ($kind) {
-        'game'    { @('gamedvr', 'hags', 'mouse', 'sticky', 'powerplan', 'hiber', 'powerthrottle', 'usbsuspend') }
+        'game'    { @('gamedvr', 'hags', 'mouse', 'sticky', 'powerplan', 'hiber', 'powerthrottle', 'usbsuspend', 'windowedopt', 'pcieaspm') }
         'privacy' { @('inputpers', 'cloudsearch', 'crossclip', 'lockscreennotif', 'trackprogs', 'edgetel', 'chrometel', 'firefoxtel') }
         'laptop'  { @('edgebg', 'bgapps', 'startupdelay', 'dosvc', 'noautoreboot') }
         default   { @() }

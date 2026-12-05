@@ -6,7 +6,7 @@
 #>
 param([switch]$Selftest, [string]$Snapshot, [string]$View = 'home')
 
-$script:Version = '0.2.0'   # меняется при каждом релизе (тег vX.Y.Z)
+$script:Version = '0.2.1'   # меняется при каждом релизе (тег vX.Y.Z)
 $ErrorActionPreference = 'Continue'
 $IsAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
 if (-not $IsAdmin -and -not $Selftest -and -not $Snapshot) {
@@ -106,6 +106,10 @@ $Sch = 'HKLM:\SYSTEM\CurrentControlSet\Control\SecurityProviders\SCHANNEL\Protoc
 $Win11 = { [Environment]::OSVersion.Version.Build -ge 22000 }
 $CtxKey = 'Software\Classes\CLSID\{86ca1aa0-34aa-4e8b-a509-50c905bae2a2}'
 $Tel = '\Microsoft\Windows\Application Experience\'
+$DxKey = 'HKCU:\Software\Microsoft\DirectX\UserGpuPreferences'
+$PcieSub = '501a4d13-42af-4429-9fd1-a8218c268e20'
+$PcieSet = 'ee12f906-d277-404b-b6da-e5fa1a576df5'
+$NicClass = 'HKLM:\SYSTEM\CurrentControlSet\Control\Class\{4d36e972-e325-11ce-bfc1-08002be10318}'
 
 # --- Приватность
 Add-Tweak @{ Id = 'telemetry'; Cat = 'Приватность'; Title = 'Телеметрия на минимум'; Short = 'Меньше данных уходит в Microsoft'
@@ -314,6 +318,74 @@ Add-Tweak @{ Id = 'hvci'; Cat = 'Игры'; Title = 'Целостность па
     Desc = 'Отключает проверку кода ядра через гипервизор (Memory Integrity). Прибавка заметна в процессорозависимых сценах, особенно на старых CPU без MBEC.'
     Warn = 'Снижает защиту от атак на ядро. Не включайте без понимания риска'
     Reg = (RegV 'HKLM:\SYSTEM\CurrentControlSet\Control\DeviceGuard\Scenarios\HypervisorEnforcedCodeIntegrity' Enabled 0 1) }
+Add-Tweak @{ Id = 'vbs'; Cat = 'Игры'; Title = 'Виртуализация безопасности (VBS)'; Impact = 'breaks'; Auto = $false; Reboot = $true
+    Short = 'Полностью отключает VBS: до +5–10% FPS в CPU-зависимых играх'
+    Desc = 'Отключает Virtualization-Based Security и изоляцию ядра целиком. По замерам даёт до 5–10% FPS в процессорозависимых играх.'
+    Warn = 'Снижает защиту ядра; несовместимо с WSL2, Docker и Windows Sandbox'
+    Reg = (RegV 'HKLM:\SYSTEM\CurrentControlSet\Control\DeviceGuard' EnableVirtualizationBasedSecurity 0 1),
+          (RegV 'HKLM:\SYSTEM\CurrentControlSet\Control\DeviceGuard' RequirePlatformSecurityFeatures 0 $null),
+          (RegV 'HKLM:\SYSTEM\CurrentControlSet\Control\DeviceGuard\Scenarios\HypervisorEnforcedCodeIntegrity' Enabled 0 1) }
+Add-Tweak @{ Id = 'windowedopt'; Cat = 'Игры'; Title = 'Оптимизации для игр в окне'; Short = 'Ниже задержка вывода в оконном режиме (DXGI Flip Model)'
+    Desc = 'Включает оптимизацию игр в оконном режиме и «без рамки» (DXGI Flip Model) в Windows 11, снижая задержку вывода на 1–2 кадра.'
+    Avail = { [Environment]::OSVersion.Version.Build -ge 22621 }
+    Check = { $v = Get-RegRaw $DxKey 'DirectXUserGlobalSettings'; [bool]($v -and ($v.Value -match '(?:^|;)SwapEffectUpgradeEnable=1(?:;|$)')) }
+    Save = { $v = Get-RegRaw $DxKey 'DirectXUserGlobalSettings'; if ($v) { $v.Value } else { $null } }
+    Load = { param($old) if ($null -eq $old) { Remove-Reg $DxKey 'DirectXUserGlobalSettings' } else { Set-Reg $DxKey 'DirectXUserGlobalSettings' $old 'String' } }
+    On = {
+        $v = Get-RegRaw $DxKey 'DirectXUserGlobalSettings'
+        $parts = @(if ($v) { $v.Value -split ';' | Where-Object { $_ -and $_ -notmatch '^SwapEffectUpgradeEnable=' } })
+        $parts += 'SwapEffectUpgradeEnable=1'
+        Set-Reg $DxKey 'DirectXUserGlobalSettings' (($parts -join ';') + ';') 'String'
+    }
+    Off = {
+        $v = Get-RegRaw $DxKey 'DirectXUserGlobalSettings'
+        if (-not $v) { return }
+        $parts = @($v.Value -split ';' | Where-Object { $_ -and $_ -notmatch '^SwapEffectUpgradeEnable=' })
+        if ($parts.Count) { Set-Reg $DxKey 'DirectXUserGlobalSettings' (($parts -join ';') + ';') 'String' } else { Remove-Reg $DxKey 'DirectXUserGlobalSettings' }
+    } }
+Add-Tweak @{ Id = 'pcieaspm'; Cat = 'Игры'; Title = 'Энергосбережение PCI Express (ASPM)'; Impact = 'minor'; Auto = $false
+    Short = 'Убирает микрофризы от засыпания SSD, видеокарты и сети'
+    Desc = 'Отключает управление питанием состояния связи PCI Express (при питании от сети), чтобы NVMe SSD и видеокарта не тратили время на выход из сна.'
+    Warn = 'Чуть выше энергопотребление в простое (актуально для настольного ПК)'
+    Check = { "$(powercfg /q SCHEME_CURRENT $PcieSub $PcieSet)" -match '(Current AC Power Setting Index|от сети):\s*0x0+\b' }
+    Save = { if ("$(powercfg /q SCHEME_CURRENT $PcieSub $PcieSet)" -match '(?:Current AC Power Setting Index|от сети):\s*0x([0-9a-fA-F]+)') { [Convert]::ToInt32($Matches[1], 16) } else { 2 } }
+    Load = { param($idx) powercfg /setacvalueindex SCHEME_CURRENT $PcieSub $PcieSet $idx | Out-Null; powercfg /setactive SCHEME_CURRENT | Out-Null }
+    On = { powercfg /setacvalueindex SCHEME_CURRENT $PcieSub $PcieSet 0 | Out-Null; powercfg /setactive SCHEME_CURRENT | Out-Null }
+    Off = { powercfg /setacvalueindex SCHEME_CURRENT $PcieSub $PcieSet 2 | Out-Null; powercfg /setactive SCHEME_CURRENT | Out-Null } }
+Add-Tweak @{ Id = 'nicpower'; Cat = 'Игры'; Title = 'Энергосбережение сетевой карты (Ethernet)'; Impact = 'minor'; Auto = $false
+    Short = 'Сетевой адаптер не засыпает — стабильнее пинг'
+    Desc = 'Отключает перевод проводного сетевого адаптера в энергосберегающий режим (PnP и Energy Efficient Ethernet).'
+    Warn = 'Чуть выше энергопотребление проводного адаптера'
+    Avail = { @(Get-NetAdapter -Physical -ErrorAction SilentlyContinue | Where-Object { $_.Status -eq 'Up' -and $_.MediaType -eq '802.3' }).Count -gt 0 }
+    Check = {
+        $nics = @(Get-NetAdapter -Physical -ErrorAction SilentlyContinue | Where-Object { $_.Status -eq 'Up' -and $_.MediaType -eq '802.3' })
+        if (-not $nics.Count) { return $false }
+        foreach ($a in $nics) {
+            $sub = Get-ChildItem $NicClass -ErrorAction SilentlyContinue | Where-Object { (Get-RegRaw $_.PSPath 'NetCfgInstanceId').Value -eq $a.InterfaceGuid } | Select-Object -First 1
+            if (-not $sub) { return $false }
+            $pnp = Get-RegRaw $sub.PSPath 'PnPCapabilities'
+            if (-not $pnp -or $pnp.Value -ne '24') { return $false }
+        }
+        $true
+    }
+    On = {
+        foreach ($a in @(Get-NetAdapter -Physical -ErrorAction SilentlyContinue | Where-Object { $_.Status -eq 'Up' -and $_.MediaType -eq '802.3' })) {
+            $sub = Get-ChildItem $NicClass -ErrorAction SilentlyContinue | Where-Object { (Get-RegRaw $_.PSPath 'NetCfgInstanceId').Value -eq $a.InterfaceGuid } | Select-Object -First 1
+            if ($sub) { Set-Reg $sub.PSPath 'PnPCapabilities' 24 'DWord' }
+            if (Get-NetAdapterAdvancedProperty -Name $a.Name -RegistryKeyword '*EEE' -ErrorAction SilentlyContinue) {
+                Set-NetAdapterAdvancedProperty -Name $a.Name -RegistryKeyword '*EEE' -RegistryValue 0 -ErrorAction SilentlyContinue
+            }
+        }
+    }
+    Off = {
+        foreach ($a in @(Get-NetAdapter -Physical -ErrorAction SilentlyContinue | Where-Object { $_.Status -eq 'Up' -and $_.MediaType -eq '802.3' })) {
+            $sub = Get-ChildItem $NicClass -ErrorAction SilentlyContinue | Where-Object { (Get-RegRaw $_.PSPath 'NetCfgInstanceId').Value -eq $a.InterfaceGuid } | Select-Object -First 1
+            if ($sub) { Set-Reg $sub.PSPath 'PnPCapabilities' 0 'DWord' }
+            if (Get-NetAdapterAdvancedProperty -Name $a.Name -RegistryKeyword '*EEE' -ErrorAction SilentlyContinue) {
+                Set-NetAdapterAdvancedProperty -Name $a.Name -RegistryKeyword '*EEE' -RegistryValue 1 -ErrorAction SilentlyContinue
+            }
+        }
+    } }
 
 # --- Система
 Add-Tweak @{ Id = 'hiber'; Cat = 'Система'; Title = 'Быстрый запуск и гибернация'; Impact = 'minor'; Reboot = $true; Short = 'Полное выключение и несколько ГБ места на диске'
@@ -333,6 +405,10 @@ Add-Tweak @{ Id = 'lastaccess'; Cat = 'Система'; Title = 'Метка по
     Desc = 'На современных Windows обновление времени последнего доступа почти всегда уже отключено самой системой; твик фиксирует это явно. Заметной прибавки скорости не даёт.'
     Check = { (fsutil behavior query disablelastaccess) -match '=\s*[13]\b' }
     On = { fsutil behavior set disablelastaccess 1 | Out-Null }; Off = { fsutil behavior set disablelastaccess 2 | Out-Null } }
+Add-Tweak @{ Id = 'ntfs83'; Cat = 'Система'; Title = 'Короткие имена NTFS 8.3'; Impact = 'minor'; Auto = $false; Short = 'Быстрее создание и обход больших папок и кэшей'
+    Desc = 'Отключает генерацию коротких DOS-имён (вида PROGRA~1) при создании новых файлов на NTFS. Ускоряет работу с крупными кэшами и проектами.'
+    Warn = 'Очень старые 16-битные программы могут не увидеть новые длинные пути'
+    Reg = (RegV 'HKLM:\SYSTEM\CurrentControlSet\Control\FileSystem' NtfsDisable8dot3NameCreation 1 2) }
 Add-Tweak @{ Id = 'memcomp'; Cat = 'Система'; Title = 'Сжатие памяти'; Impact = 'minor'; Reboot = $true; Short = 'Процессор не тратится на сжатие ОЗУ'
     Desc = 'При большом объёме памяти сжатие почти не нужно и только отнимает немного процессорного времени. Показывается при 24 ГБ ОЗУ и больше.'
     Warn = 'При нехватке памяти чаще будет использоваться файл подкачки'
@@ -1886,6 +1962,12 @@ $Xaml = @'
        <Button x:Name="BtnUpdate" Grid.Column="1" Content="Обновить" Style="{StaticResource Primary}"/>
       </Grid>
      </Border>
+     <Border x:Name="DiagBanner" Visibility="Collapsed" Background="#2A2311" BorderBrush="#6B5418" BorderThickness="1" CornerRadius="12" Padding="18,12" Margin="0,12,0,0">
+      <StackPanel>
+       <TextBlock Text="НАЙДЕНЫ УЗКИЕ МЕСТА ПРОИЗВОДИТЕЛЬНОСТИ" FontSize="11" FontWeight="SemiBold" Foreground="#F2CC60"/>
+       <StackPanel x:Name="DiagList" Margin="0,6,0,0"/>
+      </StackPanel>
+     </Border>
      <!-- плитки с Tag ведут в раздел меню с этим тегом (обработчик в 90-main) -->
      <TextBlock Text="СОСТОЯНИЕ" FontSize="11" FontWeight="SemiBold" Foreground="#6B7380" Margin="2,24,0,8"/>
      <UniformGrid Columns="3" Margin="0,0,-10,0">
@@ -2319,7 +2401,7 @@ $HistXaml = @'
 '@
 
 $script:Win = [Windows.Markup.XamlReader]::Parse($Xaml)
-foreach ($n in 'Nav', 'SysInfo', 'BtnLog', 'HomeView', 'HomeCount', 'HomeBar', 'HomeApps', 'HomeSnaps', 'HomePlan', 'HomeDisk', 'HomeDiskBar', 'HomeSmart', 'HomeStartup', 'HomeGpu', 'RebootBanner', 'BtnReboot2', 'UpdateBanner', 'UpdateText', 'BtnUpdate', 'BtnStart', 'BtnManual',
+foreach ($n in 'Nav', 'SysInfo', 'BtnLog', 'HomeView', 'HomeCount', 'HomeBar', 'HomeApps', 'HomeSnaps', 'HomePlan', 'HomeDisk', 'HomeDiskBar', 'HomeSmart', 'HomeStartup', 'HomeGpu', 'RebootBanner', 'BtnReboot2', 'UpdateBanner', 'UpdateText', 'BtnUpdate', 'DiagBanner', 'DiagList', 'BtnStart', 'BtnManual',
                'WizardView', 'WizList', 'WizCount', 'WizBack', 'WizNext', 'ListView', 'Heading', 'SubHeading', 'BtnSafe', 'PresetGame', 'PresetPriv', 'PresetLaptop', 'BtnResetWin', 'Search', 'SearchHint',
                'ChipPending', 'ChipSafe', 'ChipReboot', 'List', 'HistoryView', 'HistSub', 'HistList', 'BtnHistClear', 'Loading', 'Footer', 'Status', 'BtnReboot', 'BtnReset', 'BtnApply',
                'Overlay', 'OvTitle', 'OvSub', 'OvBody', 'OvProgress', 'OvLeft', 'OvButtons',
@@ -2620,6 +2702,63 @@ function Invoke-Busy([string]$text, [scriptblock]$work) {
 #endregion
 
 #region Home and questionnaire
+function Get-HomeBottlenecks {
+    $issues = New-Object System.Collections.ArrayList
+    try {
+        if (-not ('WT.Disp' -as [type])) {
+            Add-Type -Namespace WT -Name Disp -MemberDefinition @'
+using System.Runtime.InteropServices;
+[StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+public struct DEVMODE {
+    [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string dmDeviceName;
+    public short dmSpecVersion, dmDriverVersion, dmSize, dmDriverExtra;
+    public int dmFields, dmPositionX, dmPositionY, dmDisplayOrientation, dmDisplayFixedOutput;
+    public short dmColor, dmDuplex, dmYResolution, dmTTOption, dmCollate;
+    [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string dmFormName;
+    public short dmLogPixels;
+    public int dmBitsPerPel, dmPelsWidth, dmPelsHeight, dmDisplayFlags, dmDisplayFrequency;
+    public int dmICMMethod, dmICMIntent, dmMediaType, dmDitherType, dmReserved1, dmReserved2, dmPanningWidth, dmPanningHeight;
+}
+[DllImport("user32.dll", CharSet = CharSet.Unicode)]
+public static extern bool EnumDisplaySettings(string lpszDeviceName, int iModeNum, ref DEVMODE lpDevMode);
+'@ -ErrorAction Stop
+        }
+        $dm = New-Object WT.Disp+DEVMODE
+        $dm.dmSize = [int16][Runtime.InteropServices.Marshal]::SizeOf($dm)
+        if ([WT.Disp]::EnumDisplaySettings($null, -1, [ref]$dm)) {
+            $curW = $dm.dmPelsWidth; $curH = $dm.dmPelsHeight; $curHz = $dm.dmDisplayFrequency; $maxHz = $curHz
+            $i = 0
+            while ([WT.Disp]::EnumDisplaySettings($null, $i, [ref]$dm)) {
+                if ($dm.dmPelsWidth -eq $curW -and $dm.dmPelsHeight -eq $curH -and $dm.dmDisplayFrequency -gt $maxHz) { $maxHz = $dm.dmDisplayFrequency }
+                $i++
+            }
+            if ($curHz -gt 0 -and $curHz -le 60 -and $maxHz -ge 100) {
+                [void]$issues.Add(@{ Text = "Монитор работает на $curHz Гц, хотя поддерживает $maxHz Гц — включите максимум в параметрах экрана."; Action = 'display'; Btn = 'Настройки экрана' })
+            }
+        }
+    } catch {}
+    try {
+        $mem = @(Get-CimInstance Win32_PhysicalMemory -ErrorAction Stop)
+        if ($mem.Count) {
+            $cfg = [int](($mem | Where-Object { $_.ConfiguredClockSpeed -gt 0 } | Measure-Object ConfiguredClockSpeed -Minimum).Minimum)
+            $spd = [int](($mem | Where-Object { $_.Speed -gt 0 } | Measure-Object Speed -Maximum).Maximum)
+            $type = [int]$mem[0].SMBIOSMemoryType
+            if ($cfg -gt 0 -and (($spd -gt $cfg) -or ($type -eq 26 -and $cfg -le 2400) -or ($type -eq 34 -and $cfg -le 4800))) {
+                [void]$issues.Add(@{ Text = "ОЗУ работает на $cfg МГц — возможно, в BIOS не включён профиль XMP/EXPO (потеря до 10–25% FPS)."; Action = $null; Btn = $null })
+            }
+        }
+    } catch {}
+    try {
+        $dsk = Get-CimInstance Win32_LogicalDisk -Filter "DeviceID='$env:SystemDrive'" -ErrorAction Stop
+        if ($dsk -and $dsk.Size -gt 0) {
+            $pct = [int][Math]::Round(100 * ($dsk.Size - $dsk.FreeSpace) / $dsk.Size)
+            if ($pct -ge 85) {
+                [void]$issues.Add(@{ Text = "Системный диск заполнен на $pct% — при заполнении >85% скорость SSD и отклик Windows падают."; Action = 'clean'; Btn = 'Открыть очистку' })
+            }
+        }
+    } catch {}
+    $issues.ToArray()
+}
 function Update-Home {
     $cfg = @($script:Items | Where-Object { -not $_.Appx })
     $on = @($cfg | Where-Object { $_.State -eq 'on' }).Count
@@ -2636,6 +2775,8 @@ function Update-Home {
         $script:HomeDisk.Text = "$(Format-Size $dsk.FreeSpace) из $(Format-Size $dsk.Size)"
         $script:HomeDiskBar.Maximum = [Math]::Max(1, [double]$dsk.Size)
         $script:HomeDiskBar.Value = [double]($dsk.Size - $dsk.FreeSpace)
+        $pct = $(if ($dsk.Size -gt 0) { 100 * ($dsk.Size - $dsk.FreeSpace) / $dsk.Size } else { 0 })
+        $script:HomeDiskBar.Foreground = Brush $(if ($pct -ge 92) { '#FF7B72' } elseif ($pct -ge 85) { '#F2CC60' } else { '#4F8CFF' })
     } catch { $script:HomeDisk.Text = '—' }
     if ($script:StartupBuilt -and $script:StartupItems) {
         $onSu = @($script:StartupItems | Where-Object { $_.On }).Count
@@ -2643,7 +2784,7 @@ function Update-Home {
     }
     if (-not $script:HomeHealthDone -and -not $script:BgJobs['homehealth']) {
         $script:HomeStartup.Text = '…'; $script:HomeGpu.Text = '…'; $script:HomeSmart.Text = 'SMART: …'
-        $fns = @('Get-StartupItems', 'Get-ApprovedMap', 'Open-Key', 'Get-RegRaw', 'Resolve-CommandExe', 'Get-AgeMonths', 'Format-Age')
+        $fns = @('Get-StartupItems', 'Get-ApprovedMap', 'Open-Key', 'Get-RegRaw', 'Resolve-CommandExe', 'Get-AgeMonths', 'Format-Age', 'Get-HomeBottlenecks')
         Start-Bg 'homehealth' $fns @{ RunKeys = $script:RunKeys; StartupFolders = $script:StartupFolders; SuOffExt = $SuOffExt } {
             param($sync)
             $su = @(Get-StartupItems)
@@ -2675,7 +2816,8 @@ function Update-Home {
                     else { $smartCol = '#7EE2A0' }
                 }
             } catch {}
-            @{ SuText = "$suOn активных из $($su.Count)"; GpuText = $gpuTxt; SmartText = $smartTxt; SmartColor = $smartCol }
+            $diag = @(Get-HomeBottlenecks)
+            @{ SuText = "$suOn активных из $($su.Count)"; GpuText = $gpuTxt; SmartText = $smartTxt; SmartColor = $smartCol; Diag = $diag }
         } $null {
             param($s)
             $script:HomeHealthDone = $true
@@ -2685,6 +2827,31 @@ function Update-Home {
                 $script:HomeGpu.Text = $r.GpuText
                 $script:HomeSmart.Text = $(if ($r.SmartText) { "SMART: $($r.SmartText)" } else { 'SMART: недоступно' })
                 if ($r.SmartColor) { $script:HomeSmart.Foreground = Brush $r.SmartColor }
+                $script:DiagList.Children.Clear()
+                $items = @($r.Diag)
+                if ($items.Count) {
+                    foreach ($it in $items) {
+                        $row = New-Object Windows.Controls.Grid; $row.Margin = '0,2,0,2'
+                        $c1 = New-Object Windows.Controls.ColumnDefinition; $c1.Width = '*'
+                        $c2 = New-Object Windows.Controls.ColumnDefinition; $c2.Width = 'Auto'
+                        [void]$row.ColumnDefinitions.Add($c1); [void]$row.ColumnDefinitions.Add($c2)
+                        $tb = New-Object Windows.Controls.TextBlock; $tb.Text = "•  $($it.Text)"; $tb.Foreground = Brush '#F2CC60'; $tb.FontSize = 12.5; $tb.TextWrapping = 'Wrap'; $tb.VerticalAlignment = 'Center'
+                        [void]$row.Children.Add($tb)
+                        if ($it.Btn -and $it.Action) {
+                            $b = New-AppButton $it.Btn $it.Action 'Warn' {
+                                if ($this.Tag -eq 'display') { Open-Url 'ms-settings:display' }
+                                elseif ($this.Tag -eq 'clean') { Select-Nav 'clean' }
+                            }
+                            $b.Padding = '10,4'; $b.FontSize = 11.5; $b.Margin = '10,0,0,0'
+                            [Windows.Controls.Grid]::SetColumn($b, 1)
+                            [void]$row.Children.Add($b)
+                        }
+                        [void]$script:DiagList.Children.Add($row)
+                    }
+                    $script:DiagBanner.Visibility = 'Visible'
+                } else {
+                    $script:DiagBanner.Visibility = 'Collapsed'
+                }
             } else {
                 $script:HomeStartup.Text = '—'; $script:HomeGpu.Text = '—'; $script:HomeSmart.Text = 'SMART: —'
             }
@@ -2695,7 +2862,7 @@ function Update-Home {
 function Invoke-Preset([string]$kind) {
     Reset-Toggles
     $extra = switch ($kind) {
-        'game'    { @('gamedvr', 'hags', 'mouse', 'sticky', 'powerplan', 'hiber', 'powerthrottle', 'usbsuspend') }
+        'game'    { @('gamedvr', 'hags', 'mouse', 'sticky', 'powerplan', 'hiber', 'powerthrottle', 'usbsuspend', 'windowedopt', 'pcieaspm') }
         'privacy' { @('inputpers', 'cloudsearch', 'crossclip', 'lockscreennotif', 'trackprogs', 'edgetel', 'chrometel', 'firefoxtel') }
         'laptop'  { @('edgebg', 'bgapps', 'startupdelay', 'dosvc', 'noautoreboot') }
         default   { @() }

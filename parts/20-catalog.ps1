@@ -23,6 +23,10 @@ $Sch = 'HKLM:\SYSTEM\CurrentControlSet\Control\SecurityProviders\SCHANNEL\Protoc
 $Win11 = { [Environment]::OSVersion.Version.Build -ge 22000 }
 $CtxKey = 'Software\Classes\CLSID\{86ca1aa0-34aa-4e8b-a509-50c905bae2a2}'
 $Tel = '\Microsoft\Windows\Application Experience\'
+$DxKey = 'HKCU:\Software\Microsoft\DirectX\UserGpuPreferences'
+$PcieSub = '501a4d13-42af-4429-9fd1-a8218c268e20'
+$PcieSet = 'ee12f906-d277-404b-b6da-e5fa1a576df5'
+$NicClass = 'HKLM:\SYSTEM\CurrentControlSet\Control\Class\{4d36e972-e325-11ce-bfc1-08002be10318}'
 
 # --- Приватность
 Add-Tweak @{ Id = 'telemetry'; Cat = 'Приватность'; Title = 'Телеметрия на минимум'; Short = 'Меньше данных уходит в Microsoft'
@@ -231,6 +235,74 @@ Add-Tweak @{ Id = 'hvci'; Cat = 'Игры'; Title = 'Целостность па
     Desc = 'Отключает проверку кода ядра через гипервизор (Memory Integrity). Прибавка заметна в процессорозависимых сценах, особенно на старых CPU без MBEC.'
     Warn = 'Снижает защиту от атак на ядро. Не включайте без понимания риска'
     Reg = (RegV 'HKLM:\SYSTEM\CurrentControlSet\Control\DeviceGuard\Scenarios\HypervisorEnforcedCodeIntegrity' Enabled 0 1) }
+Add-Tweak @{ Id = 'vbs'; Cat = 'Игры'; Title = 'Виртуализация безопасности (VBS)'; Impact = 'breaks'; Auto = $false; Reboot = $true
+    Short = 'Полностью отключает VBS: до +5–10% FPS в CPU-зависимых играх'
+    Desc = 'Отключает Virtualization-Based Security и изоляцию ядра целиком. По замерам даёт до 5–10% FPS в процессорозависимых играх.'
+    Warn = 'Снижает защиту ядра; несовместимо с WSL2, Docker и Windows Sandbox'
+    Reg = (RegV 'HKLM:\SYSTEM\CurrentControlSet\Control\DeviceGuard' EnableVirtualizationBasedSecurity 0 1),
+          (RegV 'HKLM:\SYSTEM\CurrentControlSet\Control\DeviceGuard' RequirePlatformSecurityFeatures 0 $null),
+          (RegV 'HKLM:\SYSTEM\CurrentControlSet\Control\DeviceGuard\Scenarios\HypervisorEnforcedCodeIntegrity' Enabled 0 1) }
+Add-Tweak @{ Id = 'windowedopt'; Cat = 'Игры'; Title = 'Оптимизации для игр в окне'; Short = 'Ниже задержка вывода в оконном режиме (DXGI Flip Model)'
+    Desc = 'Включает оптимизацию игр в оконном режиме и «без рамки» (DXGI Flip Model) в Windows 11, снижая задержку вывода на 1–2 кадра.'
+    Avail = { [Environment]::OSVersion.Version.Build -ge 22621 }
+    Check = { $v = Get-RegRaw $DxKey 'DirectXUserGlobalSettings'; [bool]($v -and ($v.Value -match '(?:^|;)SwapEffectUpgradeEnable=1(?:;|$)')) }
+    Save = { $v = Get-RegRaw $DxKey 'DirectXUserGlobalSettings'; if ($v) { $v.Value } else { $null } }
+    Load = { param($old) if ($null -eq $old) { Remove-Reg $DxKey 'DirectXUserGlobalSettings' } else { Set-Reg $DxKey 'DirectXUserGlobalSettings' $old 'String' } }
+    On = {
+        $v = Get-RegRaw $DxKey 'DirectXUserGlobalSettings'
+        $parts = @(if ($v) { $v.Value -split ';' | Where-Object { $_ -and $_ -notmatch '^SwapEffectUpgradeEnable=' } })
+        $parts += 'SwapEffectUpgradeEnable=1'
+        Set-Reg $DxKey 'DirectXUserGlobalSettings' (($parts -join ';') + ';') 'String'
+    }
+    Off = {
+        $v = Get-RegRaw $DxKey 'DirectXUserGlobalSettings'
+        if (-not $v) { return }
+        $parts = @($v.Value -split ';' | Where-Object { $_ -and $_ -notmatch '^SwapEffectUpgradeEnable=' })
+        if ($parts.Count) { Set-Reg $DxKey 'DirectXUserGlobalSettings' (($parts -join ';') + ';') 'String' } else { Remove-Reg $DxKey 'DirectXUserGlobalSettings' }
+    } }
+Add-Tweak @{ Id = 'pcieaspm'; Cat = 'Игры'; Title = 'Энергосбережение PCI Express (ASPM)'; Impact = 'minor'; Auto = $false
+    Short = 'Убирает микрофризы от засыпания SSD, видеокарты и сети'
+    Desc = 'Отключает управление питанием состояния связи PCI Express (при питании от сети), чтобы NVMe SSD и видеокарта не тратили время на выход из сна.'
+    Warn = 'Чуть выше энергопотребление в простое (актуально для настольного ПК)'
+    Check = { "$(powercfg /q SCHEME_CURRENT $PcieSub $PcieSet)" -match '(Current AC Power Setting Index|от сети):\s*0x0+\b' }
+    Save = { if ("$(powercfg /q SCHEME_CURRENT $PcieSub $PcieSet)" -match '(?:Current AC Power Setting Index|от сети):\s*0x([0-9a-fA-F]+)') { [Convert]::ToInt32($Matches[1], 16) } else { 2 } }
+    Load = { param($idx) powercfg /setacvalueindex SCHEME_CURRENT $PcieSub $PcieSet $idx | Out-Null; powercfg /setactive SCHEME_CURRENT | Out-Null }
+    On = { powercfg /setacvalueindex SCHEME_CURRENT $PcieSub $PcieSet 0 | Out-Null; powercfg /setactive SCHEME_CURRENT | Out-Null }
+    Off = { powercfg /setacvalueindex SCHEME_CURRENT $PcieSub $PcieSet 2 | Out-Null; powercfg /setactive SCHEME_CURRENT | Out-Null } }
+Add-Tweak @{ Id = 'nicpower'; Cat = 'Игры'; Title = 'Энергосбережение сетевой карты (Ethernet)'; Impact = 'minor'; Auto = $false
+    Short = 'Сетевой адаптер не засыпает — стабильнее пинг'
+    Desc = 'Отключает перевод проводного сетевого адаптера в энергосберегающий режим (PnP и Energy Efficient Ethernet).'
+    Warn = 'Чуть выше энергопотребление проводного адаптера'
+    Avail = { @(Get-NetAdapter -Physical -ErrorAction SilentlyContinue | Where-Object { $_.Status -eq 'Up' -and $_.MediaType -eq '802.3' }).Count -gt 0 }
+    Check = {
+        $nics = @(Get-NetAdapter -Physical -ErrorAction SilentlyContinue | Where-Object { $_.Status -eq 'Up' -and $_.MediaType -eq '802.3' })
+        if (-not $nics.Count) { return $false }
+        foreach ($a in $nics) {
+            $sub = Get-ChildItem $NicClass -ErrorAction SilentlyContinue | Where-Object { (Get-RegRaw $_.PSPath 'NetCfgInstanceId').Value -eq $a.InterfaceGuid } | Select-Object -First 1
+            if (-not $sub) { return $false }
+            $pnp = Get-RegRaw $sub.PSPath 'PnPCapabilities'
+            if (-not $pnp -or $pnp.Value -ne '24') { return $false }
+        }
+        $true
+    }
+    On = {
+        foreach ($a in @(Get-NetAdapter -Physical -ErrorAction SilentlyContinue | Where-Object { $_.Status -eq 'Up' -and $_.MediaType -eq '802.3' })) {
+            $sub = Get-ChildItem $NicClass -ErrorAction SilentlyContinue | Where-Object { (Get-RegRaw $_.PSPath 'NetCfgInstanceId').Value -eq $a.InterfaceGuid } | Select-Object -First 1
+            if ($sub) { Set-Reg $sub.PSPath 'PnPCapabilities' 24 'DWord' }
+            if (Get-NetAdapterAdvancedProperty -Name $a.Name -RegistryKeyword '*EEE' -ErrorAction SilentlyContinue) {
+                Set-NetAdapterAdvancedProperty -Name $a.Name -RegistryKeyword '*EEE' -RegistryValue 0 -ErrorAction SilentlyContinue
+            }
+        }
+    }
+    Off = {
+        foreach ($a in @(Get-NetAdapter -Physical -ErrorAction SilentlyContinue | Where-Object { $_.Status -eq 'Up' -and $_.MediaType -eq '802.3' })) {
+            $sub = Get-ChildItem $NicClass -ErrorAction SilentlyContinue | Where-Object { (Get-RegRaw $_.PSPath 'NetCfgInstanceId').Value -eq $a.InterfaceGuid } | Select-Object -First 1
+            if ($sub) { Set-Reg $sub.PSPath 'PnPCapabilities' 0 'DWord' }
+            if (Get-NetAdapterAdvancedProperty -Name $a.Name -RegistryKeyword '*EEE' -ErrorAction SilentlyContinue) {
+                Set-NetAdapterAdvancedProperty -Name $a.Name -RegistryKeyword '*EEE' -RegistryValue 1 -ErrorAction SilentlyContinue
+            }
+        }
+    } }
 
 # --- Система
 Add-Tweak @{ Id = 'hiber'; Cat = 'Система'; Title = 'Быстрый запуск и гибернация'; Impact = 'minor'; Reboot = $true; Short = 'Полное выключение и несколько ГБ места на диске'
@@ -250,6 +322,10 @@ Add-Tweak @{ Id = 'lastaccess'; Cat = 'Система'; Title = 'Метка по
     Desc = 'На современных Windows обновление времени последнего доступа почти всегда уже отключено самой системой; твик фиксирует это явно. Заметной прибавки скорости не даёт.'
     Check = { (fsutil behavior query disablelastaccess) -match '=\s*[13]\b' }
     On = { fsutil behavior set disablelastaccess 1 | Out-Null }; Off = { fsutil behavior set disablelastaccess 2 | Out-Null } }
+Add-Tweak @{ Id = 'ntfs83'; Cat = 'Система'; Title = 'Короткие имена NTFS 8.3'; Impact = 'minor'; Auto = $false; Short = 'Быстрее создание и обход больших папок и кэшей'
+    Desc = 'Отключает генерацию коротких DOS-имён (вида PROGRA~1) при создании новых файлов на NTFS. Ускоряет работу с крупными кэшами и проектами.'
+    Warn = 'Очень старые 16-битные программы могут не увидеть новые длинные пути'
+    Reg = (RegV 'HKLM:\SYSTEM\CurrentControlSet\Control\FileSystem' NtfsDisable8dot3NameCreation 1 2) }
 Add-Tweak @{ Id = 'memcomp'; Cat = 'Система'; Title = 'Сжатие памяти'; Impact = 'minor'; Reboot = $true; Short = 'Процессор не тратится на сжатие ОЗУ'
     Desc = 'При большом объёме памяти сжатие почти не нужно и только отнимает немного процессорного времени. Показывается при 24 ГБ ОЗУ и больше.'
     Warn = 'При нехватке памяти чаще будет использоваться файл подкачки'
