@@ -240,6 +240,7 @@ $Xaml = @'
         <TextBlock Text="Свободно на системном диске" FontSize="12" Foreground="#8B93A1"/>
         <TextBlock x:Name="HomeDisk" FontSize="22" FontWeight="SemiBold" Margin="0,4,0,0"/>
         <ProgressBar x:Name="HomeDiskBar" Height="4" Margin="0,8,0,0" Foreground="#4F8CFF" Background="#232A35" BorderThickness="0"/>
+        <TextBlock x:Name="HomeSmart" FontSize="11" Foreground="#8B93A1" Margin="0,6,0,0" TextTrimming="CharacterEllipsis"/>
        </StackPanel>
       </Button>
       <Button Style="{StaticResource Tile}" Tag="startup" ToolTip="Открыть автозагрузку">
@@ -345,6 +346,13 @@ $Xaml = @'
        <Ellipse Width="8" Height="8" Fill="#A371F7"/><TextBlock Text="удаление" Foreground="#8B93A1" FontSize="12" Margin="6,0,0,0"/>
       </StackPanel>
      </Grid>
+     <StackPanel Orientation="Horizontal" Margin="0,10,0,0">
+      <TextBlock Text="Пресеты:" FontSize="11.5" FontWeight="SemiBold" Foreground="#6B7380" VerticalAlignment="Center" Margin="0,0,8,0"/>
+      <Button x:Name="PresetGame" Content="Игровой ПК" Style="{StaticResource Btn}" Padding="10,4" FontSize="11.5" Margin="0,0,6,0"/>
+      <Button x:Name="PresetPriv" Content="Приватность" Style="{StaticResource Btn}" Padding="10,4" FontSize="11.5" Margin="0,0,6,0"/>
+      <Button x:Name="PresetLaptop" Content="Ноутбук" Style="{StaticResource Btn}" Padding="10,4" FontSize="11.5" Margin="0,0,10,0"/>
+      <Button x:Name="BtnResetWin" Content="Сбросить к Windows" Style="{StaticResource Warn}" Padding="10,4" FontSize="11.5" ToolTip="Вернуть все изменённые OknoTune настройки к значениям Windows по умолчанию"/>
+     </StackPanel>
     </StackPanel>
     <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Padding="32,0,24,12">
      <StackPanel x:Name="List"/>
@@ -398,6 +406,7 @@ $Xaml = @'
        <ProgressBar x:Name="CleanBar" Height="3" Margin="0,6,0,0" Visibility="Collapsed" Foreground="#4F8CFF" Background="#232A35" BorderThickness="0" Maximum="100"/>
       </StackPanel>
       <StackPanel Grid.Column="1" Orientation="Horizontal">
+       <Button x:Name="BtnSpace" Content="Что съело место?" Style="{StaticResource Btn}" Margin="0,0,8,0"/>
        <Button x:Name="BtnCleanMgr" Content="Очистка диска Windows" Style="{StaticResource Btn}" Margin="0,0,8,0"/>
        <Button x:Name="BtnRescan" Content="Пересчитать" Style="{StaticResource Btn}" Margin="0,0,8,0"/>
        <Button x:Name="BtnClean" Content="Очистить" Style="{StaticResource Primary}"/>
@@ -499,6 +508,7 @@ $Xaml = @'
        <TextBlock Text="Запускает штатный деинсталлятор программы, а затем ищет оставшиеся папки и битые записи реестра для доочистки." Foreground="#8B93A1" FontSize="13" Margin="0,6,0,0" TextWrapping="Wrap"/>
       </StackPanel>
       <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Top" Margin="16,4,0,0">
+       <Button x:Name="BtnUnMode" Content="Обычные (Win32)" Style="{StaticResource Btn}" Margin="0,0,8,0" ToolTip="Переключить между обычными программами и приложениями Microsoft Store (MSIX)"/>
        <Button x:Name="BtnUnSort" Content="Сортировка: по имени" Style="{StaticResource Btn}" Margin="0,0,8,0"/>
        <Grid Width="220">
         <TextBox x:Name="UnSearch" Style="{StaticResource Search}"/>
@@ -636,13 +646,13 @@ $HistXaml = @'
 '@
 
 $script:Win = [Windows.Markup.XamlReader]::Parse($Xaml)
-foreach ($n in 'Nav', 'SysInfo', 'BtnLog', 'HomeView', 'HomeCount', 'HomeBar', 'HomeApps', 'HomeSnaps', 'HomePlan', 'HomeDisk', 'HomeDiskBar', 'HomeStartup', 'HomeGpu', 'RebootBanner', 'BtnReboot2', 'UpdateBanner', 'UpdateText', 'BtnUpdate', 'BtnStart', 'BtnManual',
-               'WizardView', 'WizList', 'WizCount', 'WizBack', 'WizNext', 'ListView', 'Heading', 'SubHeading', 'BtnSafe', 'Search', 'SearchHint',
+foreach ($n in 'Nav', 'SysInfo', 'BtnLog', 'HomeView', 'HomeCount', 'HomeBar', 'HomeApps', 'HomeSnaps', 'HomePlan', 'HomeDisk', 'HomeDiskBar', 'HomeSmart', 'HomeStartup', 'HomeGpu', 'RebootBanner', 'BtnReboot2', 'UpdateBanner', 'UpdateText', 'BtnUpdate', 'BtnStart', 'BtnManual',
+               'WizardView', 'WizList', 'WizCount', 'WizBack', 'WizNext', 'ListView', 'Heading', 'SubHeading', 'BtnSafe', 'PresetGame', 'PresetPriv', 'PresetLaptop', 'BtnResetWin', 'Search', 'SearchHint',
                'ChipPending', 'ChipSafe', 'ChipReboot', 'List', 'HistoryView', 'HistSub', 'HistList', 'BtnHistClear', 'Loading', 'Footer', 'Status', 'BtnReboot', 'BtnReset', 'BtnApply',
                'Overlay', 'OvTitle', 'OvSub', 'OvBody', 'OvProgress', 'OvLeft', 'OvButtons',
-               'CleanView', 'CleanTotal', 'CleanDisk', 'CleanList', 'LeftoverList', 'DevList', 'CleanStatus', 'BtnCleanMgr', 'BtnRescan', 'BtnClean',
+               'CleanView', 'CleanTotal', 'CleanDisk', 'CleanList', 'LeftoverList', 'DevList', 'CleanStatus', 'BtnSpace', 'BtnCleanMgr', 'BtnRescan', 'BtnClean',
                'StartupView', 'SuSummary', 'SuList', 'SuStatus', 'BtnSuRescan', 'BtnSuApply', 'SuSearch', 'SuSearchHint',
-               'UninstallView', 'UnSearch', 'UnSearchHint', 'BtnUnSort', 'UnList', 'UnStatus', 'BtnUnRescan',
+               'UninstallView', 'UnSearch', 'UnSearchHint', 'BtnUnMode', 'BtnUnSort', 'UnList', 'UnStatus', 'BtnUnRescan',
                'DriversView', 'DrvList', 'DrvStatus', 'BtnWuDrivers', 'BtnDevMgr', 'BtnDrvRescan', 'AppsView', 'AppsList', 'FixView', 'FixList', 'BtnProfSave', 'BtnProfLoad', 'Busy', 'BusyText', 'BusyBar', 'CleanBar', 'BtnReport') {
     Set-Variable -Scope Script -Name $n -Value $script:Win.FindName($n)
 }

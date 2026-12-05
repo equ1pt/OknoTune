@@ -17,27 +17,33 @@ $UnCardXaml = @'
 </Border>
 '@
 $script:UnSortBySize = $false
+$script:UnShowStore = $false
+function Get-ActiveUninstallList { $(if ($script:UnShowStore) { $script:UninstallStoreApps } else { $script:UninstallApps }) }
 function Filter-Uninstall {
-    if (-not $script:UninstallApps) { return }
+    $src = @(Get-ActiveUninstallList)
+    if (-not $src.Count -and -not $script:UnBuilt) { return }
     $q = $(if ($script:UnSearch) { $script:UnSearch.Text.Trim() } else { '' })
     $shown = 0
-    foreach ($it in $script:UninstallApps) {
+    foreach ($it in $src) {
         if (-not $it.Card) { continue }
         $txt = "$($it.Name) $($it.Publisher) $($it.Version)"
         $vis = (-not $q -or $txt.IndexOf($q, [StringComparison]::OrdinalIgnoreCase) -ge 0)
         $it.Card.Visibility = $(if ($vis) { 'Visible' } else { 'Collapsed' })
         if ($vis) { $shown++ }
     }
-    $script:UnStatus.Text = "Программ: $shown из $($script:UninstallApps.Count). После удаления OknoTune предложит убрать оставшиеся файлы и записи реестра."
+    $kindTxt = $(if ($script:UnShowStore) { 'Приложений Store (MSIX)' } else { 'Программ' })
+    $script:UnStatus.Text = "${kindTxt}: $shown из $($src.Count). После удаления OknoTune предложит убрать оставшиеся файлы."
 }
 function Render-UninstallList {
     $script:UnList.Children.Clear()
-    $ordered = $(if ($script:UnSortBySize) { @($script:UninstallApps | Sort-Object @{ Expression = { $_.SizeBytes }; Descending = $true }, Name) } else { @($script:UninstallApps | Sort-Object Name) })
+    $src = @(Get-ActiveUninstallList)
+    $ordered = $(if ($script:UnSortBySize -and -not $script:UnShowStore) { @($src | Sort-Object @{ Expression = { $_.SizeBytes }; Descending = $true }, Name) } else { @($src | Sort-Object Name) })
     foreach ($it in $ordered) {
         $card = New-Xaml $UnCardXaml
         $card.FindName('T').Text = $it.Name
         if ($it.Version) { $card.FindName('VerT').Text = $it.Version; $card.FindName('Ver').Visibility = 'Visible' }
-        $sub = @($it.Publisher, $it.InstallLocation) | Where-Object { $_ }
+        if ($it.IsStore) { $card.FindName('Stripe').Background = Brush '#A371F7' }
+        $sub = @($(if ($it.IsStore) { 'Store (MSIX)' }), $it.Publisher, $it.InstallLocation) | Where-Object { $_ }
         $sTb = $card.FindName('S')
         if ($sub.Count) { $sTb.Text = $sub -join '  ·  '; $card.ToolTip = $it.InstallLocation } else { $sTb.Visibility = 'Collapsed' }
         $card.FindName('Sz').Text = $(if ($it.SizeBytes -gt 0) { Format-Size $it.SizeBytes } else { '' })
@@ -51,18 +57,55 @@ function Render-UninstallList {
 function Build-Uninstall {
     $script:UnStatus.Text = 'Читаю список программ…'; Pump
     $script:UninstallApps = @(Get-UninstallableApps)
+    $script:UninstallStoreApps = @(Get-UninstallableStoreApps)
     $script:UnBuilt = $true
     Render-UninstallList
 }
 function Confirm-UninstallApp($app) {
     Show-Overlay 'Удалить программу?' $app.Name
-    Add-OvLine 'Шаг 1' '  —  запустится штатный деинсталлятор программы' '#4F8CFF'
-    Add-OvLine 'Шаг 2' '  —  OknoTune поищет оставшиеся папки и битые записи реестра (папки удалятся в Корзину)' '#D29922'
-    if ($app.InstallLocation) { Add-OvText "Папка установки: $($app.InstallLocation)" '#8B93A1' 12 '0,8,0,0' }
+    if ($app.IsStore) {
+        Add-OvLine 'Шаг 1' '  —  удалит Store/MSIX-пакет для вашей учётной записи (можно вернуть через Microsoft Store)' '#A371F7'
+        Add-OvLine 'Шаг 2' '  —  проверит оставшуюся папку данных в Packages (удаляется в Корзину)' '#D29922'
+    } else {
+        Add-OvLine 'Шаг 1' '  —  запустится штатный деинсталлятор программы' '#4F8CFF'
+        Add-OvLine 'Шаг 2' '  —  OknoTune поищет оставшиеся папки и битые записи реестра (папки удалятся в Корзину)' '#D29922'
+    }
+    if ($app.InstallLocation) { Add-OvText "Расположение: $($app.InstallLocation)" '#8B93A1' 12 '0,8,0,0' }
     Add-OvButton 'Отмена' { Hide-Overlay } $null
     Add-OvButton 'Удалить' { param($a) Invoke-UninstallApp $a } $app 'Warn'
 }
 function Invoke-UninstallApp($app) {
+    if ($app.IsStore) {
+        Show-Overlay 'Удаляю приложение Store' $app.Name
+        $script:OvProgress.Visibility = 'Visible'; $script:OvProgress.IsIndeterminate = $true; Pump
+        Write-Log "Удаление Store-пакета: $($app.PackageFullName)"
+        try {
+            Remove-AppxPackage -Package $app.PackageFullName -ErrorAction Stop
+        } catch {
+            $script:OvProgress.IsIndeterminate = $false
+            Show-Overlay 'Не удалось удалить приложение' $_.Exception.Message
+            Add-OvButton 'Закрыть' { Hide-Overlay } $null 'Primary'
+            return
+        }
+        $script:OvProgress.IsIndeterminate = $false
+        $pkgPath = Join-Path $env:LOCALAPPDATA ("Packages\" + $app.PackageFamilyName)
+        if ($app.PackageFamilyName -and (Test-Path -LiteralPath $pkgPath)) {
+            $item = Get-Item -LiteralPath $pkgPath -Force -ErrorAction SilentlyContinue
+            $sz = [long](@(Get-FilesSafe $pkgPath) | Measure-Object Length -Sum).Sum
+            $fObj = @{ Kind = 'msix'; Name = $app.PackageFamilyName; Path = $pkgPath; Root = 'Packages (MSIX)'; Size = $sz; LastWrite = $(if ($item) { $item.LastWriteTime.ToString('dd.MM.yyyy') } else { '-' }); Checked = $true }
+            Show-PickOverlay @{
+                Title = "Остатки после $($app.Name)"
+                Sub = 'Папка данных пакета в Packages осталась и может быть перемещена в Корзину.'
+                Items = @(@{ Title = $fObj.Name; Sub = "$($fObj.Path) · изм. $($fObj.LastWrite)"; Right = Format-Size $sz; Badge = 'Packages (MSIX)'; BadgeBg = '#1E2A44'; BadgeFg = '#9DB4FF'; Size = $sz; Checked = $true; OpenPath = $pkgPath; CanIgnore = $false; SearchText = $pkgPath; Data = $fObj })
+                ShowSize = $true
+                OnConfirm = { param($sel) Invoke-LeftoverCleanup 'leftovers' $sel { Build-Uninstall } }
+            }
+            return
+        }
+        Show-Overlay 'Готово' "Приложение «$($app.Name)» удалено."
+        Add-OvButton 'Готово' { $script:Overlay.Visibility = 'Collapsed'; Build-Uninstall } $null 'Primary'
+        return
+    }
     Show-Overlay 'Удаление программы' "Завершите удаление в окне деинсталлятора «$($app.Name)»…"
     $script:OvProgress.Visibility = 'Visible'; $script:OvProgress.IsIndeterminate = $true; Pump
     $u = $app.UninstallString.Trim()

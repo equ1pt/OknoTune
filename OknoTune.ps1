@@ -6,7 +6,7 @@
 #>
 param([switch]$Selftest, [string]$Snapshot, [string]$View = 'home')
 
-$script:Version = '0.1.8'   # меняется при каждом релизе (тег vX.Y.Z)
+$script:Version = '0.2.0'   # меняется при каждом релизе (тег vX.Y.Z)
 $ErrorActionPreference = 'Continue'
 $IsAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
 if (-not $IsAdmin -and -not $Selftest -and -not $Snapshot) {
@@ -1198,6 +1198,20 @@ function Add-IgnoredLeftover([string]$Path) {
     [void]$set.Add($Path.TrimEnd('\'))
     ConvertTo-Json -InputObject @($set) -Depth 2 | Set-Content -LiteralPath $file -Encoding UTF8
 }
+function Remove-IgnoredLeftover([string]$Path) {
+    if (-not $Path) { return }
+    $dir = $(if ($script:DataDir) { $script:DataDir } else { Join-Path $env:LOCALAPPDATA 'OknoTune' })
+    $file = Join-Path $dir 'ignore-leftovers.json'
+    $set = Get-IgnoredLeftovers
+    [void]$set.Remove($Path.TrimEnd('\'))
+    if ($set.Count) { ConvertTo-Json -InputObject @($set) -Depth 2 | Set-Content -LiteralPath $file -Encoding UTF8 }
+    elseif (Test-Path -LiteralPath $file) { Remove-Item -LiteralPath $file -Force -ErrorAction SilentlyContinue }
+}
+function Clear-IgnoredLeftovers {
+    $dir = $(if ($script:DataDir) { $script:DataDir } else { Join-Path $env:LOCALAPPDATA 'OknoTune' })
+    $file = Join-Path $dir 'ignore-leftovers.json'
+    if (Test-Path -LiteralPath $file) { Remove-Item -LiteralPath $file -Force -ErrorAction SilentlyContinue }
+}
 function Get-AppLeftoverFolders {
     $idx = Get-InstalledAppTokens
     $tokens = $idx.Tokens
@@ -1430,6 +1444,54 @@ function Find-AppTailLeftovers($app) {
         }
     }
     @{ Folders = $folders.ToArray(); Reg = $regMatches.ToArray() }
+}
+function Get-UninstallableStoreApps {
+    $list = New-Object System.Collections.ArrayList
+    $sysRx = '^(Microsoft\.Windows\.|MicrosoftWindows\.|Microsoft\.VCLibs|Microsoft\.UI\.Xaml|Microsoft\.NET\.|Microsoft\.DirectX|Microsoft\.DesktopAppInstaller|Microsoft\.Services\.Store|Microsoft\.StorePurchaseApp|Microsoft\.AAD|Microsoft\.AccountsControl|Microsoft\.AsyncTextService|Microsoft\.BioEnrollment|Microsoft\.CredDialogHost|Microsoft\.ECApp|Microsoft\.LockApp|Microsoft\.SecHealthUI|Microsoft\.Win32WebViewHost|Windows\.|windows\.)'
+    try {
+        foreach ($p in (Get-AppxPackage -ErrorAction SilentlyContinue)) {
+            if ($p.IsFramework -or $p.NonRemovable -or $p.SignatureKind -eq 'System') { continue }
+            if (-not $p.Name -or $p.Name -match $sysRx) { continue }
+            $pub = "$($p.Publisher)".Trim()
+            if ($pub -match '^CN=([^,]+)') { $pub = $Matches[1] }
+            $pkgData = Join-Path $env:LOCALAPPDATA ("Packages\" + $p.PackageFamilyName)
+            $loc = $(if (Test-Path -LiteralPath $pkgData) { $pkgData } else { $p.InstallLocation })
+            [void]$list.Add([pscustomobject]@{
+                Name = $p.Name; Publisher = $pub; Version = "$($p.Version)"; SizeBytes = [long]0
+                InstallLocation = $loc; PackageFullName = $p.PackageFullName; PackageFamilyName = $p.PackageFamilyName; IsStore = $true
+            })
+        }
+    } catch {}
+    @($list.ToArray() | Sort-Object Name)
+}
+function Get-HeavyUserFolders($sync) {
+    $targets = New-Object System.Collections.ArrayList
+    $seen = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
+    foreach ($sub in 'Downloads', 'Videos', 'Desktop', 'Documents', 'Pictures', 'Music', '.cache') {
+        $p = Join-Path $env:USERPROFILE $sub
+        if (Test-Path -LiteralPath $p) {
+            $i = Get-Item -LiteralPath $p -Force -ErrorAction SilentlyContinue
+            if ($i -and -not ($i.Attributes -band [IO.FileAttributes]::ReparsePoint) -and $seen.Add($i.FullName)) {
+                [void]$targets.Add(@{ Name = $i.Name; Path = $i.FullName; Root = 'Профиль' })
+            }
+        }
+    }
+    foreach ($sr in @(@{ Label = 'LocalAppData'; Path = $env:LOCALAPPDATA }, @{ Label = 'Roaming'; Path = $env:APPDATA })) {
+        if (-not $sr.Path -or -not (Test-Path -LiteralPath $sr.Path)) { continue }
+        foreach ($d in (Get-ChildItem -LiteralPath $sr.Path -Directory -Force -ErrorAction SilentlyContinue)) {
+            if ($d.Attributes -band [IO.FileAttributes]::ReparsePoint) { continue }
+            if ($d.Name -in 'Temp', 'Packages', 'Microsoft') { continue }
+            if ($seen.Add($d.FullName)) { [void]$targets.Add(@{ Name = $d.Name; Path = $d.FullName; Root = $sr.Label }) }
+        }
+    }
+    $out = New-Object System.Collections.ArrayList
+    $tot = [Math]::Max(1, $targets.Count); $idx = 0
+    foreach ($t in $targets) {
+        $idx++; if ($sync) { $sync.Value = 100 * $idx / $tot; $sync.Text = $t.Name }
+        $sz = [long](@(Get-FilesSafe $t.Path) | Measure-Object Length -Sum).Sum
+        if ($sz -ge 50MB) { [void]$out.Add(@{ Name = $t.Name; Path = $t.Path; Root = $t.Root; Size = $sz }) }
+    }
+    @($out.ToArray() | Sort-Object @{ Expression = { $_.Size }; Descending = $true } | Select-Object -First 15)
 }
 function Get-LeftoverCleanCards($sync) {
     function Step([int]$v, [string]$t) { if ($sync) { $sync.Value = $v; $sync.Text = $t } }
@@ -1851,6 +1913,7 @@ $Xaml = @'
         <TextBlock Text="Свободно на системном диске" FontSize="12" Foreground="#8B93A1"/>
         <TextBlock x:Name="HomeDisk" FontSize="22" FontWeight="SemiBold" Margin="0,4,0,0"/>
         <ProgressBar x:Name="HomeDiskBar" Height="4" Margin="0,8,0,0" Foreground="#4F8CFF" Background="#232A35" BorderThickness="0"/>
+        <TextBlock x:Name="HomeSmart" FontSize="11" Foreground="#8B93A1" Margin="0,6,0,0" TextTrimming="CharacterEllipsis"/>
        </StackPanel>
       </Button>
       <Button Style="{StaticResource Tile}" Tag="startup" ToolTip="Открыть автозагрузку">
@@ -1956,6 +2019,13 @@ $Xaml = @'
        <Ellipse Width="8" Height="8" Fill="#A371F7"/><TextBlock Text="удаление" Foreground="#8B93A1" FontSize="12" Margin="6,0,0,0"/>
       </StackPanel>
      </Grid>
+     <StackPanel Orientation="Horizontal" Margin="0,10,0,0">
+      <TextBlock Text="Пресеты:" FontSize="11.5" FontWeight="SemiBold" Foreground="#6B7380" VerticalAlignment="Center" Margin="0,0,8,0"/>
+      <Button x:Name="PresetGame" Content="Игровой ПК" Style="{StaticResource Btn}" Padding="10,4" FontSize="11.5" Margin="0,0,6,0"/>
+      <Button x:Name="PresetPriv" Content="Приватность" Style="{StaticResource Btn}" Padding="10,4" FontSize="11.5" Margin="0,0,6,0"/>
+      <Button x:Name="PresetLaptop" Content="Ноутбук" Style="{StaticResource Btn}" Padding="10,4" FontSize="11.5" Margin="0,0,10,0"/>
+      <Button x:Name="BtnResetWin" Content="Сбросить к Windows" Style="{StaticResource Warn}" Padding="10,4" FontSize="11.5" ToolTip="Вернуть все изменённые OknoTune настройки к значениям Windows по умолчанию"/>
+     </StackPanel>
     </StackPanel>
     <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Padding="32,0,24,12">
      <StackPanel x:Name="List"/>
@@ -2009,6 +2079,7 @@ $Xaml = @'
        <ProgressBar x:Name="CleanBar" Height="3" Margin="0,6,0,0" Visibility="Collapsed" Foreground="#4F8CFF" Background="#232A35" BorderThickness="0" Maximum="100"/>
       </StackPanel>
       <StackPanel Grid.Column="1" Orientation="Horizontal">
+       <Button x:Name="BtnSpace" Content="Что съело место?" Style="{StaticResource Btn}" Margin="0,0,8,0"/>
        <Button x:Name="BtnCleanMgr" Content="Очистка диска Windows" Style="{StaticResource Btn}" Margin="0,0,8,0"/>
        <Button x:Name="BtnRescan" Content="Пересчитать" Style="{StaticResource Btn}" Margin="0,0,8,0"/>
        <Button x:Name="BtnClean" Content="Очистить" Style="{StaticResource Primary}"/>
@@ -2110,6 +2181,7 @@ $Xaml = @'
        <TextBlock Text="Запускает штатный деинсталлятор программы, а затем ищет оставшиеся папки и битые записи реестра для доочистки." Foreground="#8B93A1" FontSize="13" Margin="0,6,0,0" TextWrapping="Wrap"/>
       </StackPanel>
       <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Top" Margin="16,4,0,0">
+       <Button x:Name="BtnUnMode" Content="Обычные (Win32)" Style="{StaticResource Btn}" Margin="0,0,8,0" ToolTip="Переключить между обычными программами и приложениями Microsoft Store (MSIX)"/>
        <Button x:Name="BtnUnSort" Content="Сортировка: по имени" Style="{StaticResource Btn}" Margin="0,0,8,0"/>
        <Grid Width="220">
         <TextBox x:Name="UnSearch" Style="{StaticResource Search}"/>
@@ -2247,13 +2319,13 @@ $HistXaml = @'
 '@
 
 $script:Win = [Windows.Markup.XamlReader]::Parse($Xaml)
-foreach ($n in 'Nav', 'SysInfo', 'BtnLog', 'HomeView', 'HomeCount', 'HomeBar', 'HomeApps', 'HomeSnaps', 'HomePlan', 'HomeDisk', 'HomeDiskBar', 'HomeStartup', 'HomeGpu', 'RebootBanner', 'BtnReboot2', 'UpdateBanner', 'UpdateText', 'BtnUpdate', 'BtnStart', 'BtnManual',
-               'WizardView', 'WizList', 'WizCount', 'WizBack', 'WizNext', 'ListView', 'Heading', 'SubHeading', 'BtnSafe', 'Search', 'SearchHint',
+foreach ($n in 'Nav', 'SysInfo', 'BtnLog', 'HomeView', 'HomeCount', 'HomeBar', 'HomeApps', 'HomeSnaps', 'HomePlan', 'HomeDisk', 'HomeDiskBar', 'HomeSmart', 'HomeStartup', 'HomeGpu', 'RebootBanner', 'BtnReboot2', 'UpdateBanner', 'UpdateText', 'BtnUpdate', 'BtnStart', 'BtnManual',
+               'WizardView', 'WizList', 'WizCount', 'WizBack', 'WizNext', 'ListView', 'Heading', 'SubHeading', 'BtnSafe', 'PresetGame', 'PresetPriv', 'PresetLaptop', 'BtnResetWin', 'Search', 'SearchHint',
                'ChipPending', 'ChipSafe', 'ChipReboot', 'List', 'HistoryView', 'HistSub', 'HistList', 'BtnHistClear', 'Loading', 'Footer', 'Status', 'BtnReboot', 'BtnReset', 'BtnApply',
                'Overlay', 'OvTitle', 'OvSub', 'OvBody', 'OvProgress', 'OvLeft', 'OvButtons',
-               'CleanView', 'CleanTotal', 'CleanDisk', 'CleanList', 'LeftoverList', 'DevList', 'CleanStatus', 'BtnCleanMgr', 'BtnRescan', 'BtnClean',
+               'CleanView', 'CleanTotal', 'CleanDisk', 'CleanList', 'LeftoverList', 'DevList', 'CleanStatus', 'BtnSpace', 'BtnCleanMgr', 'BtnRescan', 'BtnClean',
                'StartupView', 'SuSummary', 'SuList', 'SuStatus', 'BtnSuRescan', 'BtnSuApply', 'SuSearch', 'SuSearchHint',
-               'UninstallView', 'UnSearch', 'UnSearchHint', 'BtnUnSort', 'UnList', 'UnStatus', 'BtnUnRescan',
+               'UninstallView', 'UnSearch', 'UnSearchHint', 'BtnUnMode', 'BtnUnSort', 'UnList', 'UnStatus', 'BtnUnRescan',
                'DriversView', 'DrvList', 'DrvStatus', 'BtnWuDrivers', 'BtnDevMgr', 'BtnDrvRescan', 'AppsView', 'AppsList', 'FixView', 'FixList', 'BtnProfSave', 'BtnProfLoad', 'Busy', 'BusyText', 'BusyBar', 'CleanBar', 'BtnReport') {
     Set-Variable -Scope Script -Name $n -Value $script:Win.FindName($n)
 }
@@ -2570,7 +2642,7 @@ function Update-Home {
         $script:HomeStartup.Text = "$onSu активных из $($script:StartupItems.Count)"
     }
     if (-not $script:HomeHealthDone -and -not $script:BgJobs['homehealth']) {
-        $script:HomeStartup.Text = '…'; $script:HomeGpu.Text = '…'
+        $script:HomeStartup.Text = '…'; $script:HomeGpu.Text = '…'; $script:HomeSmart.Text = 'SMART: …'
         $fns = @('Get-StartupItems', 'Get-ApprovedMap', 'Open-Key', 'Get-RegRaw', 'Resolve-CommandExe', 'Get-AgeMonths', 'Format-Age')
         Start-Bg 'homehealth' $fns @{ RunKeys = $script:RunKeys; StartupFolders = $script:StartupFolders; SuOffExt = $SuOffExt } {
             param($sync)
@@ -2585,7 +2657,25 @@ function Update-Home {
                     $gpuTxt = "$($gpu.Name)$(if ($age) { " ($age)" })"
                 }
             } catch {}
-            @{ SuText = "$suOn активных из $($su.Count)"; GpuText = $gpuTxt }
+            $smartTxt = ''; $smartCol = '#8B93A1'
+            try {
+                $drv = $env:SystemDrive.TrimEnd(':')
+                $pd = Get-Partition -DriveLetter $drv -ErrorAction Stop | Get-Disk -ErrorAction Stop | Get-PhysicalDisk -ErrorAction Stop | Select-Object -First 1
+                if ($pd) {
+                    $rel = $pd | Get-StorageReliabilityCounter -ErrorAction SilentlyContinue
+                    $parts = New-Object System.Collections.ArrayList
+                    if ($pd.MediaType -and $pd.MediaType -ne 'Unspecified') { [void]$parts.Add("$($pd.MediaType)") }
+                    if ($rel -and $null -ne $rel.Temperature -and $rel.Temperature -gt 0) { [void]$parts.Add("$($rel.Temperature) °C") }
+                    if ($rel -and $null -ne $rel.Wear) { [void]$parts.Add("износ $($rel.Wear)%") }
+                    $hl = $(if ($pd.HealthStatus -eq 'Healthy') { 'ОК' } else { "$($pd.HealthStatus)" })
+                    [void]$parts.Add($hl)
+                    $smartTxt = $parts -join ' · '
+                    if ($pd.HealthStatus -ne 'Healthy' -or ($rel -and ($rel.Wear -ge 80 -or $rel.Temperature -ge 65))) { $smartCol = '#FF7B72' }
+                    elseif ($rel -and ($rel.Wear -ge 50 -or $rel.Temperature -ge 55)) { $smartCol = '#F2CC60' }
+                    else { $smartCol = '#7EE2A0' }
+                }
+            } catch {}
+            @{ SuText = "$suOn активных из $($su.Count)"; GpuText = $gpuTxt; SmartText = $smartTxt; SmartColor = $smartCol }
         } $null {
             param($s)
             $script:HomeHealthDone = $true
@@ -2593,12 +2683,46 @@ function Update-Home {
                 $r = $s.Result[0]
                 $script:HomeStartup.Text = $r.SuText
                 $script:HomeGpu.Text = $r.GpuText
+                $script:HomeSmart.Text = $(if ($r.SmartText) { "SMART: $($r.SmartText)" } else { 'SMART: недоступно' })
+                if ($r.SmartColor) { $script:HomeSmart.Foreground = Brush $r.SmartColor }
             } else {
-                $script:HomeStartup.Text = '—'; $script:HomeGpu.Text = '—'
+                $script:HomeStartup.Text = '—'; $script:HomeGpu.Text = '—'; $script:HomeSmart.Text = 'SMART: —'
             }
         }
     }
     Update-RebootUi
+}
+function Invoke-Preset([string]$kind) {
+    Reset-Toggles
+    $extra = switch ($kind) {
+        'game'    { @('gamedvr', 'hags', 'mouse', 'sticky', 'powerplan', 'hiber', 'powerthrottle', 'usbsuspend') }
+        'privacy' { @('inputpers', 'cloudsearch', 'crossclip', 'lockscreennotif', 'trackprogs', 'edgetel', 'chrometel', 'firefoxtel') }
+        'laptop'  { @('edgebg', 'bgapps', 'startupdelay', 'dosvc', 'noautoreboot') }
+        default   { @() }
+    }
+    foreach ($it in $script:Items) {
+        if ($it.Appx -or -not $it.Toggle -or -not $it.Toggle.IsEnabled) { continue }
+        $safeHit = ($kind -eq 'privacy' -and $it.Cat -eq 'Приватность' -and $it.Impact -eq 'none') -or
+                   ($kind -ne 'privacy' -and $it.Impact -eq 'none' -and $it.Auto)
+        if ($safeHit -or ($extra -contains $it.Id)) { $it.Toggle.IsChecked = $true }
+    }
+    Update-Pending
+    Show-Review
+}
+function Invoke-ResetToWindows {
+    $cnt = 0
+    foreach ($it in $script:Items) {
+        if ($it.Appx -or -not $it.Toggle) { continue }
+        if ($it.State -ne 'off') { $it.Toggle.IsChecked = $false; $cnt++ }
+        else { $it.Toggle.IsChecked = $false }
+    }
+    Update-Pending
+    if ($cnt -eq 0) {
+        Show-Overlay 'Сброс к Windows' 'Все настройки OknoTune уже находятся в состоянии Windows по умолчанию.'
+        Add-OvButton 'Понятно' { Hide-Overlay } $null 'Primary'
+    } else {
+        Show-Review
+    }
 }
 function Update-WizCount {
     $n = Get-PlanCount $script:Answers
@@ -3224,6 +3348,7 @@ function Show-PickOverlay($cfg) {
     $summary.Foreground = Brush '#AEB4BF'; $summary.FontSize = 12; $summary.VerticalAlignment = 'Center'
     [void]$script:OvLeft.Children.Add($summary)
 
+    if ($cfg.ExtraBtn) { Add-OvButton $cfg.ExtraBtn.Text $cfg.ExtraBtn.Action $null }
     Add-OvButton 'Отмена' { Hide-Overlay } $null
     Add-OvButton 'Удалить отмеченное' {
         $p = $script:PickState
@@ -3351,6 +3476,11 @@ function Show-LeftoverCleanup($d) {
         }
     }
     $script:LeftoverAction = $d.Action
+    $extraBtn = $null
+    if ($isFiles) {
+        $ignCount = (Get-IgnoredLeftovers).Count
+        if ($ignCount -gt 0) { $extraBtn = @{ Text = "Скрытые ($ignCount)"; Action = { Show-IgnoredLeftovers } } }
+    }
     Show-PickOverlay @{
         Title = $(if ($isFiles) { 'Остатки удалённых приложений' } else { 'Хвосты в реестре' })
         Sub = $(if ($isFiles) {
@@ -3363,7 +3493,80 @@ function Show-LeftoverCleanup($d) {
             })
         Items = @($rows)
         ShowSize = $isFiles
+        ExtraBtn = $extraBtn
         OnConfirm = { param($sel) Invoke-LeftoverCleanup $script:LeftoverAction $sel }
+    }
+}
+function Show-IgnoredLeftovers {
+    $ign = @(Get-IgnoredLeftovers | Sort-Object)
+    Show-Overlay 'Скрытые папки (белый список)' 'Эти папки исключены из сканирования остатков. Нажмите «Вернуть», чтобы снова показывать папку при сканировании.'
+    if (-not $ign.Count) {
+        Add-OvText 'Список пуст.' '#8B93A1'
+    } else {
+        foreach ($p in $ign) {
+            $card = New-Object Windows.Controls.Border
+            $card.CornerRadius = 8; $card.Background = Brush '#171B22'; $card.BorderBrush = Brush '#232831'; $card.BorderThickness = 1; $card.Padding = '10,7'; $card.Margin = '0,0,0,5'
+            $g = New-Object Windows.Controls.Grid
+            $c1 = New-Object Windows.Controls.ColumnDefinition; $c1.Width = '*'
+            $c2 = New-Object Windows.Controls.ColumnDefinition; $c2.Width = 'Auto'
+            [void]$g.ColumnDefinitions.Add($c1); [void]$g.ColumnDefinitions.Add($c2)
+            $tb = New-Object Windows.Controls.TextBlock; $tb.Text = $p; $tb.Foreground = Brush '#E6E8EB'; $tb.FontSize = 12; $tb.VerticalAlignment = 'Center'; $tb.TextTrimming = 'CharacterEllipsis'; $tb.ToolTip = $p
+            $btn = New-AppButton 'Вернуть' @{ P = $p; Row = $card } 'Btn' {
+                Remove-IgnoredLeftover $this.Tag.P
+                $this.Tag.Row.Visibility = 'Collapsed'
+            }
+            $btn.Padding = '10,4'; $btn.FontSize = 11.5; $btn.Margin = '8,0,0,0'
+            [Windows.Controls.Grid]::SetColumn($btn, 1)
+            [void]$g.Children.Add($tb); [void]$g.Children.Add($btn)
+            $card.Child = $g
+            [void]$script:OvBody.Children.Add($card)
+        }
+        Add-OvButton 'Очистить список' { Clear-IgnoredLeftovers; $script:Overlay.Visibility = 'Collapsed'; Build-LeftoverClean } $null 'Warn'
+    }
+    Add-OvButton 'Готово' { $script:Overlay.Visibility = 'Collapsed'; Build-LeftoverClean } $null 'Primary'
+}
+function Show-SpaceAnalyzer {
+    if ($script:BgJobs['space']) { return }
+    Show-Overlay 'Что съело место?' 'Сканирую крупные папки профиля (от 50 МБ)…'
+    $script:OvProgress.Visibility = 'Visible'; $script:OvProgress.IsIndeterminate = $true; Pump
+    Add-OvButton 'Закрыть' { Hide-Overlay } $null
+    Start-Bg 'space' @('Get-HeavyUserFolders', 'Get-FilesSafe') @{} { param($sync) Get-HeavyUserFolders $sync } {
+        param($s)
+        if ($s.Text) { $script:OvSub.Text = "Проверяю: $($s.Text)" }
+    } {
+        param($s)
+        if ($script:Overlay.Visibility -ne 'Visible') { return }
+        $script:OvProgress.IsIndeterminate = $false; $script:OvProgress.Visibility = 'Collapsed'
+        if ($s.Error) { $script:OvSub.Text = "Ошибка сканирования: $($s.Error)"; return }
+        $items = @($s.Result)
+        if (-not $items.Count) { $script:OvSub.Text = 'Крупных папок (от 50 МБ) не найдено.'; return }
+        $script:OvSub.Text = "Топ-$($items.Count) самых тяжёлых папок профиля пользователя:"
+        $max = [Math]::Max(1L, [long]$items[0].Size)
+        foreach ($it in $items) {
+            $card = New-Object Windows.Controls.Border
+            $card.CornerRadius = 8; $card.Background = Brush '#171B22'; $card.BorderBrush = Brush '#232831'; $card.BorderThickness = 1; $card.Padding = '10,7'; $card.Margin = '0,0,0,5'
+            $sp = New-Object Windows.Controls.StackPanel
+            $top = New-Object Windows.Controls.Grid
+            $c1 = New-Object Windows.Controls.ColumnDefinition; $c1.Width = '*'
+            $c2 = New-Object Windows.Controls.ColumnDefinition; $c2.Width = 'Auto'
+            [void]$top.ColumnDefinitions.Add($c1); [void]$top.ColumnDefinitions.Add($c2)
+            $left = New-Object Windows.Controls.WrapPanel; $left.VerticalAlignment = 'Center'
+            $nm = New-Object Windows.Controls.TextBlock; $nm.Text = $it.Name; $nm.FontSize = 12.5; $nm.FontWeight = 'SemiBold'; $nm.Foreground = Brush '#E6E8EB'; $nm.Margin = '0,0,8,0'
+            $rt = New-Object Windows.Controls.TextBlock; $rt.Text = $it.Root; $rt.FontSize = 10.5; $rt.Foreground = Brush '#7FA8FF'; $rt.VerticalAlignment = 'Center'
+            [void]$left.Children.Add($nm); [void]$left.Children.Add($rt)
+            $right = New-Object Windows.Controls.StackPanel; $right.Orientation = 'Horizontal'; $right.VerticalAlignment = 'Center'
+            $sz = New-Object Windows.Controls.TextBlock; $sz.Text = Format-Size $it.Size; $sz.FontSize = 12.5; $sz.FontWeight = 'SemiBold'; $sz.Foreground = Brush '#E6E8EB'; $sz.VerticalAlignment = 'Center'; $sz.Margin = '0,0,8,0'
+            $ob = New-AppButton 'Открыть' $it.Path 'Btn' { Start-Process explorer.exe -ArgumentList "`"$($this.Tag)`"" }
+            $ob.Padding = '8,3'; $ob.FontSize = 11; $ob.Margin = '0'
+            [void]$right.Children.Add($sz); [void]$right.Children.Add($ob)
+            [Windows.Controls.Grid]::SetColumn($right, 1)
+            [void]$top.Children.Add($left); [void]$top.Children.Add($right)
+            $pt = New-Object Windows.Controls.TextBlock; $pt.Text = $it.Path; $pt.FontSize = 10.5; $pt.Foreground = Brush '#8B93A1'; $pt.Margin = '0,2,0,4'; $pt.TextTrimming = 'CharacterEllipsis'; $pt.ToolTip = $it.Path
+            $pb = New-Object Windows.Controls.ProgressBar; $pb.Height = 3; $pb.Maximum = $max; $pb.Value = [double]$it.Size; $pb.Foreground = Brush '#4F8CFF'; $pb.Background = Brush '#232A35'; $pb.BorderThickness = 0
+            [void]$sp.Children.Add($top); [void]$sp.Children.Add($pt); [void]$sp.Children.Add($pb)
+            $card.Child = $sp
+            [void]$script:OvBody.Children.Add($card)
+        }
     }
 }
 function Invoke-LeftoverCleanup([string]$action, $items, [scriptblock]$OnDone) {
@@ -3554,27 +3757,33 @@ $UnCardXaml = @'
 </Border>
 '@
 $script:UnSortBySize = $false
+$script:UnShowStore = $false
+function Get-ActiveUninstallList { $(if ($script:UnShowStore) { $script:UninstallStoreApps } else { $script:UninstallApps }) }
 function Filter-Uninstall {
-    if (-not $script:UninstallApps) { return }
+    $src = @(Get-ActiveUninstallList)
+    if (-not $src.Count -and -not $script:UnBuilt) { return }
     $q = $(if ($script:UnSearch) { $script:UnSearch.Text.Trim() } else { '' })
     $shown = 0
-    foreach ($it in $script:UninstallApps) {
+    foreach ($it in $src) {
         if (-not $it.Card) { continue }
         $txt = "$($it.Name) $($it.Publisher) $($it.Version)"
         $vis = (-not $q -or $txt.IndexOf($q, [StringComparison]::OrdinalIgnoreCase) -ge 0)
         $it.Card.Visibility = $(if ($vis) { 'Visible' } else { 'Collapsed' })
         if ($vis) { $shown++ }
     }
-    $script:UnStatus.Text = "Программ: $shown из $($script:UninstallApps.Count). После удаления OknoTune предложит убрать оставшиеся файлы и записи реестра."
+    $kindTxt = $(if ($script:UnShowStore) { 'Приложений Store (MSIX)' } else { 'Программ' })
+    $script:UnStatus.Text = "${kindTxt}: $shown из $($src.Count). После удаления OknoTune предложит убрать оставшиеся файлы."
 }
 function Render-UninstallList {
     $script:UnList.Children.Clear()
-    $ordered = $(if ($script:UnSortBySize) { @($script:UninstallApps | Sort-Object @{ Expression = { $_.SizeBytes }; Descending = $true }, Name) } else { @($script:UninstallApps | Sort-Object Name) })
+    $src = @(Get-ActiveUninstallList)
+    $ordered = $(if ($script:UnSortBySize -and -not $script:UnShowStore) { @($src | Sort-Object @{ Expression = { $_.SizeBytes }; Descending = $true }, Name) } else { @($src | Sort-Object Name) })
     foreach ($it in $ordered) {
         $card = New-Xaml $UnCardXaml
         $card.FindName('T').Text = $it.Name
         if ($it.Version) { $card.FindName('VerT').Text = $it.Version; $card.FindName('Ver').Visibility = 'Visible' }
-        $sub = @($it.Publisher, $it.InstallLocation) | Where-Object { $_ }
+        if ($it.IsStore) { $card.FindName('Stripe').Background = Brush '#A371F7' }
+        $sub = @($(if ($it.IsStore) { 'Store (MSIX)' }), $it.Publisher, $it.InstallLocation) | Where-Object { $_ }
         $sTb = $card.FindName('S')
         if ($sub.Count) { $sTb.Text = $sub -join '  ·  '; $card.ToolTip = $it.InstallLocation } else { $sTb.Visibility = 'Collapsed' }
         $card.FindName('Sz').Text = $(if ($it.SizeBytes -gt 0) { Format-Size $it.SizeBytes } else { '' })
@@ -3588,18 +3797,55 @@ function Render-UninstallList {
 function Build-Uninstall {
     $script:UnStatus.Text = 'Читаю список программ…'; Pump
     $script:UninstallApps = @(Get-UninstallableApps)
+    $script:UninstallStoreApps = @(Get-UninstallableStoreApps)
     $script:UnBuilt = $true
     Render-UninstallList
 }
 function Confirm-UninstallApp($app) {
     Show-Overlay 'Удалить программу?' $app.Name
-    Add-OvLine 'Шаг 1' '  —  запустится штатный деинсталлятор программы' '#4F8CFF'
-    Add-OvLine 'Шаг 2' '  —  OknoTune поищет оставшиеся папки и битые записи реестра (папки удалятся в Корзину)' '#D29922'
-    if ($app.InstallLocation) { Add-OvText "Папка установки: $($app.InstallLocation)" '#8B93A1' 12 '0,8,0,0' }
+    if ($app.IsStore) {
+        Add-OvLine 'Шаг 1' '  —  удалит Store/MSIX-пакет для вашей учётной записи (можно вернуть через Microsoft Store)' '#A371F7'
+        Add-OvLine 'Шаг 2' '  —  проверит оставшуюся папку данных в Packages (удаляется в Корзину)' '#D29922'
+    } else {
+        Add-OvLine 'Шаг 1' '  —  запустится штатный деинсталлятор программы' '#4F8CFF'
+        Add-OvLine 'Шаг 2' '  —  OknoTune поищет оставшиеся папки и битые записи реестра (папки удалятся в Корзину)' '#D29922'
+    }
+    if ($app.InstallLocation) { Add-OvText "Расположение: $($app.InstallLocation)" '#8B93A1' 12 '0,8,0,0' }
     Add-OvButton 'Отмена' { Hide-Overlay } $null
     Add-OvButton 'Удалить' { param($a) Invoke-UninstallApp $a } $app 'Warn'
 }
 function Invoke-UninstallApp($app) {
+    if ($app.IsStore) {
+        Show-Overlay 'Удаляю приложение Store' $app.Name
+        $script:OvProgress.Visibility = 'Visible'; $script:OvProgress.IsIndeterminate = $true; Pump
+        Write-Log "Удаление Store-пакета: $($app.PackageFullName)"
+        try {
+            Remove-AppxPackage -Package $app.PackageFullName -ErrorAction Stop
+        } catch {
+            $script:OvProgress.IsIndeterminate = $false
+            Show-Overlay 'Не удалось удалить приложение' $_.Exception.Message
+            Add-OvButton 'Закрыть' { Hide-Overlay } $null 'Primary'
+            return
+        }
+        $script:OvProgress.IsIndeterminate = $false
+        $pkgPath = Join-Path $env:LOCALAPPDATA ("Packages\" + $app.PackageFamilyName)
+        if ($app.PackageFamilyName -and (Test-Path -LiteralPath $pkgPath)) {
+            $item = Get-Item -LiteralPath $pkgPath -Force -ErrorAction SilentlyContinue
+            $sz = [long](@(Get-FilesSafe $pkgPath) | Measure-Object Length -Sum).Sum
+            $fObj = @{ Kind = 'msix'; Name = $app.PackageFamilyName; Path = $pkgPath; Root = 'Packages (MSIX)'; Size = $sz; LastWrite = $(if ($item) { $item.LastWriteTime.ToString('dd.MM.yyyy') } else { '-' }); Checked = $true }
+            Show-PickOverlay @{
+                Title = "Остатки после $($app.Name)"
+                Sub = 'Папка данных пакета в Packages осталась и может быть перемещена в Корзину.'
+                Items = @(@{ Title = $fObj.Name; Sub = "$($fObj.Path) · изм. $($fObj.LastWrite)"; Right = Format-Size $sz; Badge = 'Packages (MSIX)'; BadgeBg = '#1E2A44'; BadgeFg = '#9DB4FF'; Size = $sz; Checked = $true; OpenPath = $pkgPath; CanIgnore = $false; SearchText = $pkgPath; Data = $fObj })
+                ShowSize = $true
+                OnConfirm = { param($sel) Invoke-LeftoverCleanup 'leftovers' $sel { Build-Uninstall } }
+            }
+            return
+        }
+        Show-Overlay 'Готово' "Приложение «$($app.Name)» удалено."
+        Add-OvButton 'Готово' { $script:Overlay.Visibility = 'Collapsed'; Build-Uninstall } $null 'Primary'
+        return
+    }
     Show-Overlay 'Удаление программы' "Завершите удаление в окне деинсталлятора «$($app.Name)»…"
     $script:OvProgress.Visibility = 'Visible'; $script:OvProgress.IsIndeterminate = $true; Pump
     $u = $app.UninstallString.Trim()
@@ -4229,12 +4475,23 @@ $script:WizNext.Add_Click({ Complete-Wizard })
 $script:BtnLog.Add_Click({ Start-Process explorer.exe $script:DataDir })
 $script:BtnReport.Add_Click({ Confirm-Report })
 $script:BtnClean.Add_Click({ Confirm-Clean })
+$script:BtnSpace.Add_Click({ Show-SpaceAnalyzer })
 $script:BtnRescan.Add_Click({ Update-CleanSizes })
 $script:BtnCleanMgr.Add_Click({ Start-Process cleanmgr.exe })
+$script:PresetGame.Add_Click({ Invoke-Preset 'game' })
+$script:PresetPriv.Add_Click({ Invoke-Preset 'privacy' })
+$script:PresetLaptop.Add_Click({ Invoke-Preset 'laptop' })
+$script:BtnResetWin.Add_Click({ Invoke-ResetToWindows })
 $script:BtnSuApply.Add_Click({ Confirm-Startup })
 $script:BtnSuRescan.Add_Click({ Invoke-Busy 'Проверяю автозагрузку…' { Build-Startup } })
 $script:SuSearch.Add_TextChanged({ $script:SuSearchHint.Visibility = $(if ($script:SuSearch.Text) { 'Collapsed' } else { 'Visible' }); Filter-Startup })
 $script:UnSearch.Add_TextChanged({ $script:UnSearchHint.Visibility = $(if ($script:UnSearch.Text) { 'Collapsed' } else { 'Visible' }); Filter-Uninstall })
+$script:BtnUnMode.Add_Click({
+    $script:UnShowStore = -not $script:UnShowStore
+    $script:BtnUnMode.Content = $(if ($script:UnShowStore) { 'Store (MSIX)' } else { 'Обычные (Win32)' })
+    $script:BtnUnSort.IsEnabled = -not $script:UnShowStore
+    Render-UninstallList
+})
 $script:BtnUnSort.Add_Click({
     $script:UnSortBySize = -not $script:UnSortBySize
     $script:BtnUnSort.Content = $(if ($script:UnSortBySize) { 'Сортировка: по размеру' } else { 'Сортировка: по имени' })

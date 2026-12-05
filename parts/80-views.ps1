@@ -161,7 +161,7 @@ function Update-Home {
         $script:HomeStartup.Text = "$onSu активных из $($script:StartupItems.Count)"
     }
     if (-not $script:HomeHealthDone -and -not $script:BgJobs['homehealth']) {
-        $script:HomeStartup.Text = '…'; $script:HomeGpu.Text = '…'
+        $script:HomeStartup.Text = '…'; $script:HomeGpu.Text = '…'; $script:HomeSmart.Text = 'SMART: …'
         $fns = @('Get-StartupItems', 'Get-ApprovedMap', 'Open-Key', 'Get-RegRaw', 'Resolve-CommandExe', 'Get-AgeMonths', 'Format-Age')
         Start-Bg 'homehealth' $fns @{ RunKeys = $script:RunKeys; StartupFolders = $script:StartupFolders; SuOffExt = $SuOffExt } {
             param($sync)
@@ -176,7 +176,25 @@ function Update-Home {
                     $gpuTxt = "$($gpu.Name)$(if ($age) { " ($age)" })"
                 }
             } catch {}
-            @{ SuText = "$suOn активных из $($su.Count)"; GpuText = $gpuTxt }
+            $smartTxt = ''; $smartCol = '#8B93A1'
+            try {
+                $drv = $env:SystemDrive.TrimEnd(':')
+                $pd = Get-Partition -DriveLetter $drv -ErrorAction Stop | Get-Disk -ErrorAction Stop | Get-PhysicalDisk -ErrorAction Stop | Select-Object -First 1
+                if ($pd) {
+                    $rel = $pd | Get-StorageReliabilityCounter -ErrorAction SilentlyContinue
+                    $parts = New-Object System.Collections.ArrayList
+                    if ($pd.MediaType -and $pd.MediaType -ne 'Unspecified') { [void]$parts.Add("$($pd.MediaType)") }
+                    if ($rel -and $null -ne $rel.Temperature -and $rel.Temperature -gt 0) { [void]$parts.Add("$($rel.Temperature) °C") }
+                    if ($rel -and $null -ne $rel.Wear) { [void]$parts.Add("износ $($rel.Wear)%") }
+                    $hl = $(if ($pd.HealthStatus -eq 'Healthy') { 'ОК' } else { "$($pd.HealthStatus)" })
+                    [void]$parts.Add($hl)
+                    $smartTxt = $parts -join ' · '
+                    if ($pd.HealthStatus -ne 'Healthy' -or ($rel -and ($rel.Wear -ge 80 -or $rel.Temperature -ge 65))) { $smartCol = '#FF7B72' }
+                    elseif ($rel -and ($rel.Wear -ge 50 -or $rel.Temperature -ge 55)) { $smartCol = '#F2CC60' }
+                    else { $smartCol = '#7EE2A0' }
+                }
+            } catch {}
+            @{ SuText = "$suOn активных из $($su.Count)"; GpuText = $gpuTxt; SmartText = $smartTxt; SmartColor = $smartCol }
         } $null {
             param($s)
             $script:HomeHealthDone = $true
@@ -184,12 +202,46 @@ function Update-Home {
                 $r = $s.Result[0]
                 $script:HomeStartup.Text = $r.SuText
                 $script:HomeGpu.Text = $r.GpuText
+                $script:HomeSmart.Text = $(if ($r.SmartText) { "SMART: $($r.SmartText)" } else { 'SMART: недоступно' })
+                if ($r.SmartColor) { $script:HomeSmart.Foreground = Brush $r.SmartColor }
             } else {
-                $script:HomeStartup.Text = '—'; $script:HomeGpu.Text = '—'
+                $script:HomeStartup.Text = '—'; $script:HomeGpu.Text = '—'; $script:HomeSmart.Text = 'SMART: —'
             }
         }
     }
     Update-RebootUi
+}
+function Invoke-Preset([string]$kind) {
+    Reset-Toggles
+    $extra = switch ($kind) {
+        'game'    { @('gamedvr', 'hags', 'mouse', 'sticky', 'powerplan', 'hiber', 'powerthrottle', 'usbsuspend') }
+        'privacy' { @('inputpers', 'cloudsearch', 'crossclip', 'lockscreennotif', 'trackprogs', 'edgetel', 'chrometel', 'firefoxtel') }
+        'laptop'  { @('edgebg', 'bgapps', 'startupdelay', 'dosvc', 'noautoreboot') }
+        default   { @() }
+    }
+    foreach ($it in $script:Items) {
+        if ($it.Appx -or -not $it.Toggle -or -not $it.Toggle.IsEnabled) { continue }
+        $safeHit = ($kind -eq 'privacy' -and $it.Cat -eq 'Приватность' -and $it.Impact -eq 'none') -or
+                   ($kind -ne 'privacy' -and $it.Impact -eq 'none' -and $it.Auto)
+        if ($safeHit -or ($extra -contains $it.Id)) { $it.Toggle.IsChecked = $true }
+    }
+    Update-Pending
+    Show-Review
+}
+function Invoke-ResetToWindows {
+    $cnt = 0
+    foreach ($it in $script:Items) {
+        if ($it.Appx -or -not $it.Toggle) { continue }
+        if ($it.State -ne 'off') { $it.Toggle.IsChecked = $false; $cnt++ }
+        else { $it.Toggle.IsChecked = $false }
+    }
+    Update-Pending
+    if ($cnt -eq 0) {
+        Show-Overlay 'Сброс к Windows' 'Все настройки OknoTune уже находятся в состоянии Windows по умолчанию.'
+        Add-OvButton 'Понятно' { Hide-Overlay } $null 'Primary'
+    } else {
+        Show-Review
+    }
 }
 function Update-WizCount {
     $n = Get-PlanCount $script:Answers

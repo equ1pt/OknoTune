@@ -54,12 +54,23 @@ $script:WizNext.Add_Click({ Complete-Wizard })
 $script:BtnLog.Add_Click({ Start-Process explorer.exe $script:DataDir })
 $script:BtnReport.Add_Click({ Confirm-Report })
 $script:BtnClean.Add_Click({ Confirm-Clean })
+$script:BtnSpace.Add_Click({ Show-SpaceAnalyzer })
 $script:BtnRescan.Add_Click({ Update-CleanSizes })
 $script:BtnCleanMgr.Add_Click({ Start-Process cleanmgr.exe })
+$script:PresetGame.Add_Click({ Invoke-Preset 'game' })
+$script:PresetPriv.Add_Click({ Invoke-Preset 'privacy' })
+$script:PresetLaptop.Add_Click({ Invoke-Preset 'laptop' })
+$script:BtnResetWin.Add_Click({ Invoke-ResetToWindows })
 $script:BtnSuApply.Add_Click({ Confirm-Startup })
 $script:BtnSuRescan.Add_Click({ Invoke-Busy 'Проверяю автозагрузку…' { Build-Startup } })
 $script:SuSearch.Add_TextChanged({ $script:SuSearchHint.Visibility = $(if ($script:SuSearch.Text) { 'Collapsed' } else { 'Visible' }); Filter-Startup })
 $script:UnSearch.Add_TextChanged({ $script:UnSearchHint.Visibility = $(if ($script:UnSearch.Text) { 'Collapsed' } else { 'Visible' }); Filter-Uninstall })
+$script:BtnUnMode.Add_Click({
+    $script:UnShowStore = -not $script:UnShowStore
+    $script:BtnUnMode.Content = $(if ($script:UnShowStore) { 'Store (MSIX)' } else { 'Обычные (Win32)' })
+    $script:BtnUnSort.IsEnabled = -not $script:UnShowStore
+    Render-UninstallList
+})
 $script:BtnUnSort.Add_Click({
     $script:UnSortBySize = -not $script:UnSortBySize
     $script:BtnUnSort.Content = $(if ($script:UnSortBySize) { 'Сортировка: по размеру' } else { 'Сортировка: по имени' })

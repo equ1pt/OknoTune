@@ -230,6 +230,20 @@ function Add-IgnoredLeftover([string]$Path) {
     [void]$set.Add($Path.TrimEnd('\'))
     ConvertTo-Json -InputObject @($set) -Depth 2 | Set-Content -LiteralPath $file -Encoding UTF8
 }
+function Remove-IgnoredLeftover([string]$Path) {
+    if (-not $Path) { return }
+    $dir = $(if ($script:DataDir) { $script:DataDir } else { Join-Path $env:LOCALAPPDATA 'OknoTune' })
+    $file = Join-Path $dir 'ignore-leftovers.json'
+    $set = Get-IgnoredLeftovers
+    [void]$set.Remove($Path.TrimEnd('\'))
+    if ($set.Count) { ConvertTo-Json -InputObject @($set) -Depth 2 | Set-Content -LiteralPath $file -Encoding UTF8 }
+    elseif (Test-Path -LiteralPath $file) { Remove-Item -LiteralPath $file -Force -ErrorAction SilentlyContinue }
+}
+function Clear-IgnoredLeftovers {
+    $dir = $(if ($script:DataDir) { $script:DataDir } else { Join-Path $env:LOCALAPPDATA 'OknoTune' })
+    $file = Join-Path $dir 'ignore-leftovers.json'
+    if (Test-Path -LiteralPath $file) { Remove-Item -LiteralPath $file -Force -ErrorAction SilentlyContinue }
+}
 function Get-AppLeftoverFolders {
     $idx = Get-InstalledAppTokens
     $tokens = $idx.Tokens
@@ -462,6 +476,54 @@ function Find-AppTailLeftovers($app) {
         }
     }
     @{ Folders = $folders.ToArray(); Reg = $regMatches.ToArray() }
+}
+function Get-UninstallableStoreApps {
+    $list = New-Object System.Collections.ArrayList
+    $sysRx = '^(Microsoft\.Windows\.|MicrosoftWindows\.|Microsoft\.VCLibs|Microsoft\.UI\.Xaml|Microsoft\.NET\.|Microsoft\.DirectX|Microsoft\.DesktopAppInstaller|Microsoft\.Services\.Store|Microsoft\.StorePurchaseApp|Microsoft\.AAD|Microsoft\.AccountsControl|Microsoft\.AsyncTextService|Microsoft\.BioEnrollment|Microsoft\.CredDialogHost|Microsoft\.ECApp|Microsoft\.LockApp|Microsoft\.SecHealthUI|Microsoft\.Win32WebViewHost|Windows\.|windows\.)'
+    try {
+        foreach ($p in (Get-AppxPackage -ErrorAction SilentlyContinue)) {
+            if ($p.IsFramework -or $p.NonRemovable -or $p.SignatureKind -eq 'System') { continue }
+            if (-not $p.Name -or $p.Name -match $sysRx) { continue }
+            $pub = "$($p.Publisher)".Trim()
+            if ($pub -match '^CN=([^,]+)') { $pub = $Matches[1] }
+            $pkgData = Join-Path $env:LOCALAPPDATA ("Packages\" + $p.PackageFamilyName)
+            $loc = $(if (Test-Path -LiteralPath $pkgData) { $pkgData } else { $p.InstallLocation })
+            [void]$list.Add([pscustomobject]@{
+                Name = $p.Name; Publisher = $pub; Version = "$($p.Version)"; SizeBytes = [long]0
+                InstallLocation = $loc; PackageFullName = $p.PackageFullName; PackageFamilyName = $p.PackageFamilyName; IsStore = $true
+            })
+        }
+    } catch {}
+    @($list.ToArray() | Sort-Object Name)
+}
+function Get-HeavyUserFolders($sync) {
+    $targets = New-Object System.Collections.ArrayList
+    $seen = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
+    foreach ($sub in 'Downloads', 'Videos', 'Desktop', 'Documents', 'Pictures', 'Music', '.cache') {
+        $p = Join-Path $env:USERPROFILE $sub
+        if (Test-Path -LiteralPath $p) {
+            $i = Get-Item -LiteralPath $p -Force -ErrorAction SilentlyContinue
+            if ($i -and -not ($i.Attributes -band [IO.FileAttributes]::ReparsePoint) -and $seen.Add($i.FullName)) {
+                [void]$targets.Add(@{ Name = $i.Name; Path = $i.FullName; Root = 'Профиль' })
+            }
+        }
+    }
+    foreach ($sr in @(@{ Label = 'LocalAppData'; Path = $env:LOCALAPPDATA }, @{ Label = 'Roaming'; Path = $env:APPDATA })) {
+        if (-not $sr.Path -or -not (Test-Path -LiteralPath $sr.Path)) { continue }
+        foreach ($d in (Get-ChildItem -LiteralPath $sr.Path -Directory -Force -ErrorAction SilentlyContinue)) {
+            if ($d.Attributes -band [IO.FileAttributes]::ReparsePoint) { continue }
+            if ($d.Name -in 'Temp', 'Packages', 'Microsoft') { continue }
+            if ($seen.Add($d.FullName)) { [void]$targets.Add(@{ Name = $d.Name; Path = $d.FullName; Root = $sr.Label }) }
+        }
+    }
+    $out = New-Object System.Collections.ArrayList
+    $tot = [Math]::Max(1, $targets.Count); $idx = 0
+    foreach ($t in $targets) {
+        $idx++; if ($sync) { $sync.Value = 100 * $idx / $tot; $sync.Text = $t.Name }
+        $sz = [long](@(Get-FilesSafe $t.Path) | Measure-Object Length -Sum).Sum
+        if ($sz -ge 50MB) { [void]$out.Add(@{ Name = $t.Name; Path = $t.Path; Root = $t.Root; Size = $sz }) }
+    }
+    @($out.ToArray() | Sort-Object @{ Expression = { $_.Size }; Descending = $true } | Select-Object -First 15)
 }
 function Get-LeftoverCleanCards($sync) {
     function Step([int]$v, [string]$t) { if ($sync) { $sync.Value = $v; $sync.Text = $t } }

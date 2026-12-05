@@ -293,6 +293,7 @@ function Show-PickOverlay($cfg) {
     $summary.Foreground = Brush '#AEB4BF'; $summary.FontSize = 12; $summary.VerticalAlignment = 'Center'
     [void]$script:OvLeft.Children.Add($summary)
 
+    if ($cfg.ExtraBtn) { Add-OvButton $cfg.ExtraBtn.Text $cfg.ExtraBtn.Action $null }
     Add-OvButton 'Отмена' { Hide-Overlay } $null
     Add-OvButton 'Удалить отмеченное' {
         $p = $script:PickState
@@ -420,6 +421,11 @@ function Show-LeftoverCleanup($d) {
         }
     }
     $script:LeftoverAction = $d.Action
+    $extraBtn = $null
+    if ($isFiles) {
+        $ignCount = (Get-IgnoredLeftovers).Count
+        if ($ignCount -gt 0) { $extraBtn = @{ Text = "Скрытые ($ignCount)"; Action = { Show-IgnoredLeftovers } } }
+    }
     Show-PickOverlay @{
         Title = $(if ($isFiles) { 'Остатки удалённых приложений' } else { 'Хвосты в реестре' })
         Sub = $(if ($isFiles) {
@@ -432,7 +438,80 @@ function Show-LeftoverCleanup($d) {
             })
         Items = @($rows)
         ShowSize = $isFiles
+        ExtraBtn = $extraBtn
         OnConfirm = { param($sel) Invoke-LeftoverCleanup $script:LeftoverAction $sel }
+    }
+}
+function Show-IgnoredLeftovers {
+    $ign = @(Get-IgnoredLeftovers | Sort-Object)
+    Show-Overlay 'Скрытые папки (белый список)' 'Эти папки исключены из сканирования остатков. Нажмите «Вернуть», чтобы снова показывать папку при сканировании.'
+    if (-not $ign.Count) {
+        Add-OvText 'Список пуст.' '#8B93A1'
+    } else {
+        foreach ($p in $ign) {
+            $card = New-Object Windows.Controls.Border
+            $card.CornerRadius = 8; $card.Background = Brush '#171B22'; $card.BorderBrush = Brush '#232831'; $card.BorderThickness = 1; $card.Padding = '10,7'; $card.Margin = '0,0,0,5'
+            $g = New-Object Windows.Controls.Grid
+            $c1 = New-Object Windows.Controls.ColumnDefinition; $c1.Width = '*'
+            $c2 = New-Object Windows.Controls.ColumnDefinition; $c2.Width = 'Auto'
+            [void]$g.ColumnDefinitions.Add($c1); [void]$g.ColumnDefinitions.Add($c2)
+            $tb = New-Object Windows.Controls.TextBlock; $tb.Text = $p; $tb.Foreground = Brush '#E6E8EB'; $tb.FontSize = 12; $tb.VerticalAlignment = 'Center'; $tb.TextTrimming = 'CharacterEllipsis'; $tb.ToolTip = $p
+            $btn = New-AppButton 'Вернуть' @{ P = $p; Row = $card } 'Btn' {
+                Remove-IgnoredLeftover $this.Tag.P
+                $this.Tag.Row.Visibility = 'Collapsed'
+            }
+            $btn.Padding = '10,4'; $btn.FontSize = 11.5; $btn.Margin = '8,0,0,0'
+            [Windows.Controls.Grid]::SetColumn($btn, 1)
+            [void]$g.Children.Add($tb); [void]$g.Children.Add($btn)
+            $card.Child = $g
+            [void]$script:OvBody.Children.Add($card)
+        }
+        Add-OvButton 'Очистить список' { Clear-IgnoredLeftovers; $script:Overlay.Visibility = 'Collapsed'; Build-LeftoverClean } $null 'Warn'
+    }
+    Add-OvButton 'Готово' { $script:Overlay.Visibility = 'Collapsed'; Build-LeftoverClean } $null 'Primary'
+}
+function Show-SpaceAnalyzer {
+    if ($script:BgJobs['space']) { return }
+    Show-Overlay 'Что съело место?' 'Сканирую крупные папки профиля (от 50 МБ)…'
+    $script:OvProgress.Visibility = 'Visible'; $script:OvProgress.IsIndeterminate = $true; Pump
+    Add-OvButton 'Закрыть' { Hide-Overlay } $null
+    Start-Bg 'space' @('Get-HeavyUserFolders', 'Get-FilesSafe') @{} { param($sync) Get-HeavyUserFolders $sync } {
+        param($s)
+        if ($s.Text) { $script:OvSub.Text = "Проверяю: $($s.Text)" }
+    } {
+        param($s)
+        if ($script:Overlay.Visibility -ne 'Visible') { return }
+        $script:OvProgress.IsIndeterminate = $false; $script:OvProgress.Visibility = 'Collapsed'
+        if ($s.Error) { $script:OvSub.Text = "Ошибка сканирования: $($s.Error)"; return }
+        $items = @($s.Result)
+        if (-not $items.Count) { $script:OvSub.Text = 'Крупных папок (от 50 МБ) не найдено.'; return }
+        $script:OvSub.Text = "Топ-$($items.Count) самых тяжёлых папок профиля пользователя:"
+        $max = [Math]::Max(1L, [long]$items[0].Size)
+        foreach ($it in $items) {
+            $card = New-Object Windows.Controls.Border
+            $card.CornerRadius = 8; $card.Background = Brush '#171B22'; $card.BorderBrush = Brush '#232831'; $card.BorderThickness = 1; $card.Padding = '10,7'; $card.Margin = '0,0,0,5'
+            $sp = New-Object Windows.Controls.StackPanel
+            $top = New-Object Windows.Controls.Grid
+            $c1 = New-Object Windows.Controls.ColumnDefinition; $c1.Width = '*'
+            $c2 = New-Object Windows.Controls.ColumnDefinition; $c2.Width = 'Auto'
+            [void]$top.ColumnDefinitions.Add($c1); [void]$top.ColumnDefinitions.Add($c2)
+            $left = New-Object Windows.Controls.WrapPanel; $left.VerticalAlignment = 'Center'
+            $nm = New-Object Windows.Controls.TextBlock; $nm.Text = $it.Name; $nm.FontSize = 12.5; $nm.FontWeight = 'SemiBold'; $nm.Foreground = Brush '#E6E8EB'; $nm.Margin = '0,0,8,0'
+            $rt = New-Object Windows.Controls.TextBlock; $rt.Text = $it.Root; $rt.FontSize = 10.5; $rt.Foreground = Brush '#7FA8FF'; $rt.VerticalAlignment = 'Center'
+            [void]$left.Children.Add($nm); [void]$left.Children.Add($rt)
+            $right = New-Object Windows.Controls.StackPanel; $right.Orientation = 'Horizontal'; $right.VerticalAlignment = 'Center'
+            $sz = New-Object Windows.Controls.TextBlock; $sz.Text = Format-Size $it.Size; $sz.FontSize = 12.5; $sz.FontWeight = 'SemiBold'; $sz.Foreground = Brush '#E6E8EB'; $sz.VerticalAlignment = 'Center'; $sz.Margin = '0,0,8,0'
+            $ob = New-AppButton 'Открыть' $it.Path 'Btn' { Start-Process explorer.exe -ArgumentList "`"$($this.Tag)`"" }
+            $ob.Padding = '8,3'; $ob.FontSize = 11; $ob.Margin = '0'
+            [void]$right.Children.Add($sz); [void]$right.Children.Add($ob)
+            [Windows.Controls.Grid]::SetColumn($right, 1)
+            [void]$top.Children.Add($left); [void]$top.Children.Add($right)
+            $pt = New-Object Windows.Controls.TextBlock; $pt.Text = $it.Path; $pt.FontSize = 10.5; $pt.Foreground = Brush '#8B93A1'; $pt.Margin = '0,2,0,4'; $pt.TextTrimming = 'CharacterEllipsis'; $pt.ToolTip = $it.Path
+            $pb = New-Object Windows.Controls.ProgressBar; $pb.Height = 3; $pb.Maximum = $max; $pb.Value = [double]$it.Size; $pb.Foreground = Brush '#4F8CFF'; $pb.Background = Brush '#232A35'; $pb.BorderThickness = 0
+            [void]$sp.Children.Add($top); [void]$sp.Children.Add($pt); [void]$sp.Children.Add($pb)
+            $card.Child = $sp
+            [void]$script:OvBody.Children.Add($card)
+        }
     }
 }
 function Invoke-LeftoverCleanup([string]$action, $items, [scriptblock]$OnDone) {
