@@ -13,7 +13,9 @@ foreach ($p in $parts) {
     $chunks.Add($t.TrimEnd("`r", "`n", ' ', "`t"))
 }
 [IO.File]::WriteAllText($Out, (($chunks -join "`n`n") + "`n"), (New-Object Text.UTF8Encoding $true))   # UTF-8 с BOM, LF
-Write-Host "Собрано $Out из $($parts.Count) частей"
+$hash = (Get-FileHash -LiteralPath $Out -Algorithm SHA256).Hash.ToLowerInvariant()
+[IO.File]::WriteAllText("$Out.sha256", "$hash  $(Split-Path $Out -Leaf)`n", (New-Object Text.UTF8Encoding $false))
+Write-Host "Собрано $Out из $($parts.Count) частей (SHA-256: $hash)"
 
 # Логотип: New-Logo берётся из parts/70-ui-base.ps1, чтобы рисунок был один на всё
 Add-Type -AssemblyName PresentationFramework, PresentationCore, WindowsBase

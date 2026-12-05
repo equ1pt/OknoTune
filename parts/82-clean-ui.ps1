@@ -1,16 +1,22 @@
 ﻿#region Cleanup UI
 $CleanXaml = @'
-<Border xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" CornerRadius="10" Margin="0,0,10,10" Background="#171B22" BorderBrush="#232831" BorderThickness="1">
+<Border xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" CornerRadius="8" Margin="0,0,8,6" Background="#171B22" BorderBrush="#232831" BorderThickness="1">
  <Grid>
-  <Grid.ColumnDefinitions><ColumnDefinition Width="5"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-  <Border Name="Stripe" CornerRadius="9,0,0,9"/>
-  <StackPanel Grid.Column="1" Margin="16,12,0,12">
-   <TextBlock Name="T" FontSize="15" FontWeight="SemiBold" Foreground="#E6E8EB"/>
-   <TextBlock Name="D" TextWrapping="Wrap" Foreground="#8B93A1" FontSize="13" Margin="0,3,0,0"/>
-   <TextBlock Name="W" TextWrapping="Wrap" FontSize="13" Margin="0,3,0,0" Visibility="Collapsed"/>
+  <Grid.ColumnDefinitions><ColumnDefinition Width="4"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+  <Border Name="Stripe" CornerRadius="7,0,0,7"/>
+  <StackPanel Grid.Column="1" Margin="10,7,6,7" VerticalAlignment="Center">
+   <WrapPanel>
+    <TextBlock Name="T" FontSize="12.5" FontWeight="SemiBold" Foreground="#E6E8EB" VerticalAlignment="Center"/>
+    <TextBlock Name="WarnIcon" Text="⚠" FontSize="11" Margin="6,0,0,0" VerticalAlignment="Center" Visibility="Collapsed"/>
+    <Button Name="More" Content="Подробнее ▾" Margin="8,0,0,0" VerticalAlignment="Center"/>
+   </WrapPanel>
+   <StackPanel Name="Details" Margin="0,4,0,0" Visibility="Collapsed">
+    <TextBlock Name="D" TextWrapping="Wrap" Foreground="#8B93A1" FontSize="11"/>
+    <TextBlock Name="W" TextWrapping="Wrap" FontSize="11" Margin="0,3,0,0" Visibility="Collapsed"/>
+   </StackPanel>
   </StackPanel>
-  <TextBlock Name="Sz" Grid.Column="2" FontSize="15" FontWeight="SemiBold" Foreground="#E6E8EB" VerticalAlignment="Center" Margin="16,0,8,0" MinWidth="80" TextAlignment="Right"/>
-  <CheckBox Name="C" Grid.Column="3" VerticalAlignment="Center" Margin="8,0,18,0"/>
+  <TextBlock Name="Sz" Grid.Column="2" FontSize="12.5" FontWeight="SemiBold" Foreground="#E6E8EB" VerticalAlignment="Center" Margin="8,0,8,0" MinWidth="60" TextAlignment="Right"/>
+  <CheckBox Name="C" Grid.Column="3" VerticalAlignment="Center" Margin="4,0,10,0"/>
  </Grid>
 </Border>
 '@
@@ -29,6 +35,7 @@ function Set-CleanSize($c, $bytes) {
 function Update-CleanSizes {
     # обход папок идёт в фоне, размеры появляются по мере подсчёта
     if ($script:BgJobs['clean']) { return }
+    Build-LeftoverClean
     Build-DevClean
     $script:BtnRescan.IsEnabled = $false; $script:BtnClean.IsEnabled = $false
     foreach ($c in $script:CleanItems) { $c.SizeTb.Text = '…'; $c.Bytes = $null }
@@ -70,7 +77,18 @@ function Build-Clean {
         $card = New-Xaml $CleanXaml
         $card.FindName('T').Text = $c.Title
         $card.FindName('D').Text = $c.Desc
-        if ($c.Warn) { $w = $card.FindName('W'); $w.Text = "⚠  $($c.Warn)"; $w.Foreground = Brush $WarnColor[$c.Impact]; $w.Visibility = 'Visible' }
+        $more = $card.FindName('More'); $more.Style = $script:Styles.Link; $more.FontSize = 10.5
+        $more.Tag = $card.FindName('Details')
+        $more.Add_Click({
+            $det = $this.Tag
+            $open = $det.Visibility -ne 'Visible'
+            $det.Visibility = $(if ($open) { 'Visible' } else { 'Collapsed' })
+            $this.Content = $(if ($open) { 'Свернуть ▴' } else { 'Подробнее ▾' })
+        })
+        if ($c.Warn) {
+            $w = $card.FindName('W'); $w.Text = "⚠  $($c.Warn)"; $w.Foreground = Brush $WarnColor[$c.Impact]; $w.Visibility = 'Visible'
+            $wi = $card.FindName('WarnIcon'); $wi.Foreground = Brush $WarnColor[$c.Impact]; $wi.ToolTip = $c.Warn; $wi.Visibility = 'Visible'
+        }
         $card.FindName('Stripe').Background = Brush $ImpactColor[$c.Impact]
         $cb = $card.FindName('C'); $cb.Style = $script:Styles.Toggle; $cb.IsChecked = $c.Default
         $cb.Add_Click({ Update-CleanTotal })
@@ -110,6 +128,44 @@ function Invoke-CleanRun {
     foreach ($l in $ok) { Add-OvText "✓  $l" '#7EE2A0' 13 '0,0,0,5' }
     Add-OvButton 'Готово' { $script:Overlay.Visibility = 'Collapsed'; Update-CleanSizes } $null 'Primary'
 }
+$CleanActionXaml = @'
+<Border xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" CornerRadius="8" Margin="0,0,8,6" Background="#171B22" BorderBrush="#232831" BorderThickness="1">
+ <Grid>
+  <Grid.ColumnDefinitions><ColumnDefinition Width="4"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+  <Border Name="Stripe" CornerRadius="7,0,0,7"/>
+  <StackPanel Grid.Column="1" Margin="10,7,6,7" VerticalAlignment="Center">
+   <WrapPanel>
+    <TextBlock Name="K" FontSize="10" FontWeight="SemiBold" Foreground="#6B7380" VerticalAlignment="Center"/>
+    <Button Name="More" Content="Подробнее ▾" Margin="8,0,0,0" VerticalAlignment="Center"/>
+   </WrapPanel>
+   <TextBlock Name="T" FontSize="12.5" FontWeight="SemiBold" Foreground="#E6E8EB" TextWrapping="Wrap" Margin="0,1,0,0"/>
+   <TextBlock Name="D" FontSize="11" Foreground="#8B93A1" TextWrapping="Wrap" Margin="0,4,0,0" Visibility="Collapsed"/>
+  </StackPanel>
+  <StackPanel Name="Btns" Grid.Column="2" VerticalAlignment="Center" Margin="4,7,10,7"/>
+ </Grid>
+</Border>
+'@
+function New-CleanActionCard($d, [scriptblock]$onClick) {
+    $card = New-Xaml $CleanActionXaml
+    $card.FindName('K').Text = $d.Kind.ToUpper(); $card.FindName('T').Text = $d.Title
+    $dTb = $card.FindName('D'); $dTb.Text = $d.Details
+    $more = $card.FindName('More'); $more.Style = $script:Styles.Link; $more.FontSize = 10.5
+    if (-not $d.Details) { $more.Visibility = 'Collapsed' }
+    $more.Tag = $dTb
+    $more.Add_Click({
+        $tb = $this.Tag
+        $open = $tb.Visibility -ne 'Visible'
+        $tb.Visibility = $(if ($open) { 'Visible' } else { 'Collapsed' })
+        $this.Content = $(if ($open) { 'Свернуть ▴' } else { 'Подробнее ▾' })
+    })
+    $card.FindName('Stripe').Background = Brush $(if ($d.Items.Count) { '#D29922' } else { '#3FB950' })
+    if ($d.Items.Count) {
+        $btn = New-AppButton 'Выбрать' $d 'Primary' $onClick
+        $btn.Padding = '10,4'; $btn.FontSize = 11.5; $btn.Margin = '0'
+        [void]$card.FindName('Btns').Children.Add($btn)
+    }
+    $card
+}
 # Карточки устройств и драйверов под файлами; скан в фоне
 function Build-DevClean {
     if ($script:BgJobs['devclean']) { return }
@@ -117,34 +173,187 @@ function Build-DevClean {
     Start-Bg 'devclean' @('Get-DevCleanCards', 'Get-GhostDevices', 'Get-StaleDrivers') @{} { param($sync) Get-DevCleanCards $sync } $null {
         param($s)
         if ($s.Error) { Write-Log "Устройства и драйверы: $($s.Error)"; return }
-        foreach ($d in @($s.Result)) {
-            $card = New-Xaml $DrvXaml
-            $card.FindName('K').Text = $d.Kind.ToUpper(); $card.FindName('T').Text = $d.Title; $card.FindName('D').Text = $d.Details
-            $card.FindName('Stripe').Background = Brush $(if ($d.Items.Count) { '#D29922' } else { '#3FB950' })
-            if ($d.Items.Count) { [void]$card.FindName('Btns').Children.Add((New-AppButton 'Выбрать и удалить' $d 'Primary' { Show-DrvCleanup $this.Tag })) }
-            Add-Tile2 $script:DevList $card
-        }
+        foreach ($d in @($s.Result)) { Add-Tile2 $script:DevList (New-CleanActionCard $d { Show-DrvCleanup $this.Tag }) }
     }
 }
-# Окно со списком галочек: отключённые устройства или лишние драйверы
+# Окно выбора элементов в виде современных карточек (устройства, драйверы, остатки, реестр)
+$PickBarXaml = @'
+<Grid xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" Margin="0,4,0,8">
+ <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+ <Grid>
+  <TextBox Name="Q" VerticalContentAlignment="Center"/>
+  <TextBlock Text="&#xE721;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="13" Foreground="#6B7380" Margin="11,0,0,0" VerticalAlignment="Center" IsHitTestVisible="False"/>
+  <TextBlock Name="QH" Text="Поиск по списку…" FontSize="13" Foreground="#6B7380" Margin="33,0,0,0" VerticalAlignment="Center" IsHitTestVisible="False"/>
+ </Grid>
+ <StackPanel Grid.Column="1" Orientation="Horizontal" Margin="10,0,0,0">
+  <Button Name="SelAll" Content="Выбрать все" Margin="0,0,6,0"/>
+  <Button Name="SelNone" Content="Снять все"/>
+ </StackPanel>
+</Grid>
+'@
+$PickRowXaml = @'
+<Border xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" CornerRadius="8" Background="#171B22" BorderBrush="#232831" BorderThickness="1" Padding="10,6" Margin="0,0,0,4" Cursor="Hand">
+ <Grid>
+  <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+  <CheckBox Name="C" VerticalAlignment="Center" Margin="0,0,10,0"/>
+  <StackPanel Grid.Column="1" VerticalAlignment="Center">
+   <WrapPanel>
+    <TextBlock Name="T" FontSize="12.5" FontWeight="SemiBold" Foreground="#E6E8EB" Margin="0,0,8,0" VerticalAlignment="Center"/>
+    <Border Name="Badge" CornerRadius="6" Padding="6,0" VerticalAlignment="Center" Visibility="Collapsed"><TextBlock Name="BadgeT" FontSize="10.5" FontWeight="SemiBold"/></Border>
+   </WrapPanel>
+   <TextBlock Name="S" FontSize="11" Foreground="#8B93A1" Margin="0,1,0,0" TextTrimming="CharacterEllipsis"/>
+  </StackPanel>
+  <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center" Margin="6,0,0,0">
+   <Button Name="OpenBtn" Content="&#xE838;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" ToolTip="Открыть папку в Проводнике" Visibility="Collapsed"/>
+   <Button Name="IgnoreBtn" Content="&#xE711;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" ToolTip="Скрыть навсегда (добавить в белый список)" Visibility="Collapsed"/>
+  </StackPanel>
+  <TextBlock Name="R" Grid.Column="3" FontSize="12.5" FontWeight="SemiBold" Foreground="#E6E8EB" VerticalAlignment="Center" Margin="10,0,2,0" Visibility="Collapsed"/>
+ </Grid>
+</Border>
+'@
+function Update-PickRow($row, [bool]$checked) {
+    $row.Background = Brush $(if ($checked) { '#1A2233' } else { '#171B22' })
+    $row.BorderBrush = Brush $(if ($checked) { '#355899' } else { '#232831' })
+}
+function Update-PickSummary {
+    $p = $script:PickState
+    if (-not $p) { return }
+    $sel = @($p.Rows | Where-Object { $_.Cb.IsChecked })
+    $txt = "Выбрано: $($sel.Count) из $($p.Rows.Count)"
+    if ($p.ShowSize) {
+        $sum = [long]0
+        foreach ($r in $sel) { $sum += [long]$r.Item.Size }
+        if ($sum -gt 0) { $txt += "  ·  $(Format-Size $sum)" }
+    }
+    $p.Summary.Text = $txt
+    $p.ConfirmBtn.IsEnabled = ($sel.Count -gt 0)
+}
+function Show-PickOverlay($cfg) {
+    Show-Overlay $cfg.Title $cfg.Sub
+    if ($cfg.Box) { Add-OvBox $cfg.Box.Title $cfg.Box.Lines $cfg.Box.Bg $cfg.Box.Border $cfg.Box.Fg }
+    $bar = New-Xaml $PickBarXaml
+    $q = $bar.FindName('Q'); $q.Style = $script:Styles.Search
+    $qh = $bar.FindName('QH')
+    $bAll = $bar.FindName('SelAll'); $bAll.Style = $script:Styles.Btn; $bAll.Padding = '10,6'; $bAll.FontSize = 12
+    $bNone = $bar.FindName('SelNone'); $bNone.Style = $script:Styles.Btn; $bNone.Padding = '10,6'; $bNone.FontSize = 12
+    [void]$script:OvBody.Children.Add($bar)
+
+    $list = New-Object Windows.Controls.StackPanel
+    [void]$script:OvBody.Children.Add($list)
+
+    $rows = @()
+    foreach ($it in $cfg.Items) {
+        $row = New-Xaml $PickRowXaml
+        $cb = $row.FindName('C'); $cb.Style = $script:Styles.Check; $cb.IsChecked = [bool]$it.Checked
+        $row.FindName('T').Text = $it.Title
+        $subTb = $row.FindName('S')
+        if ($it.Sub) { $subTb.Text = $it.Sub; $row.ToolTip = $it.Sub } else { $subTb.Visibility = 'Collapsed' }
+        if ($it.Badge) {
+            $b = $row.FindName('Badge'); $bt = $row.FindName('BadgeT')
+            $b.Background = Brush $(if ($it.BadgeBg) { $it.BadgeBg } else { '#1E2430' })
+            $bt.Foreground = Brush $(if ($it.BadgeFg) { $it.BadgeFg } else { '#9AA4B5' })
+            $bt.Text = $it.Badge; $b.Visibility = 'Visible'
+        }
+        if ($it.Right) { $rt = $row.FindName('R'); $rt.Text = $it.Right; $rt.Visibility = 'Visible' }
+        $openBtn = $row.FindName('OpenBtn')
+        if ($it.OpenPath) {
+            $openBtn.Style = $script:Styles.Btn; $openBtn.Padding = '6,3'; $openBtn.FontSize = 11; $openBtn.Margin = '0,0,4,0'
+            $openBtn.Tag = $it.OpenPath; $openBtn.Visibility = 'Visible'
+            $openBtn.Add_Click({ Start-Process explorer.exe -ArgumentList "`"$($this.Tag)`"" })
+        }
+        $ignBtn = $row.FindName('IgnoreBtn')
+        $entry = @{ Row = $row; Cb = $cb; OpenBtn = $openBtn; IgnoreBtn = $ignBtn; Item = $it; Search = "$($it.SearchText)".ToLowerInvariant() }
+        if ($it.CanIgnore -and $it.OpenPath) {
+            $ignBtn.Style = $script:Styles.Btn; $ignBtn.Padding = '6,3'; $ignBtn.FontSize = 11; $ignBtn.Margin = '0,0,2,0'
+            $ignBtn.Tag = $entry; $ignBtn.Visibility = 'Visible'
+            $ignBtn.Add_Click({
+                $e = $this.Tag
+                Add-IgnoredLeftover $e.Item.OpenPath
+                $e.Cb.IsChecked = $false
+                $e.Row.Visibility = 'Collapsed'
+                $e.Search = ''
+                Update-PickSummary
+            })
+        }
+        Update-PickRow $row ([bool]$it.Checked)
+
+        $cb.Tag = $entry; $row.Tag = $entry
+        $cb.Add_Click({ Update-PickRow $this.Tag.Row ([bool]$this.IsChecked); Update-PickSummary })
+        $row.Add_MouseLeftButtonUp({
+            $e = $this.Tag
+            if ($e.Cb.IsMouseOver -or $e.OpenBtn.IsMouseOver -or $e.IgnoreBtn.IsMouseOver) { return }
+            $e.Cb.IsChecked = -not [bool]$e.Cb.IsChecked
+            Update-PickRow $e.Row ([bool]$e.Cb.IsChecked); Update-PickSummary
+        })
+        [void]$list.Children.Add($row)
+        $rows += $entry
+    }
+
+    $summary = New-Object Windows.Controls.TextBlock
+    $summary.Foreground = Brush '#AEB4BF'; $summary.FontSize = 12; $summary.VerticalAlignment = 'Center'
+    [void]$script:OvLeft.Children.Add($summary)
+
+    Add-OvButton 'Отмена' { Hide-Overlay } $null
+    Add-OvButton 'Удалить отмеченное' {
+        $p = $script:PickState
+        $sel = @($p.Rows | Where-Object { $_.Cb.IsChecked } | ForEach-Object { $_.Item.Data })
+        & $p.OnConfirm $sel
+    } $null 'Primary'
+    $confirmBtn = $script:OvButtons.Children[$script:OvButtons.Children.Count - 1]
+
+    $script:PickState = @{ Rows = $rows; ShowSize = [bool]$cfg.ShowSize; Summary = $summary; ConfirmBtn = $confirmBtn; OnConfirm = $cfg.OnConfirm; Qh = $qh; Q = $q }
+    $q.Add_TextChanged({
+        $p = $script:PickState; $f = $p.Q.Text.Trim().ToLowerInvariant()
+        $p.Qh.Visibility = $(if ($p.Q.Text) { 'Collapsed' } else { 'Visible' })
+        foreach ($r in $p.Rows) {
+            $r.Row.Visibility = $(if (-not $f -or $r.Search.Contains($f)) { 'Visible' } else { 'Collapsed' })
+        }
+    })
+    $bAll.Add_Click({
+        foreach ($r in $script:PickState.Rows) {
+            if ($r.Row.Visibility -eq 'Visible') { $r.Cb.IsChecked = $true; Update-PickRow $r.Row $true }
+        }
+        Update-PickSummary
+    })
+    $bNone.Add_Click({
+        foreach ($r in $script:PickState.Rows) {
+            if ($r.Row.Visibility -eq 'Visible') { $r.Cb.IsChecked = $false; Update-PickRow $r.Row $false }
+        }
+        Update-PickSummary
+    })
+    Update-PickSummary
+}
+# Окно выбора отключённых устройств или лишних драйверов
 function Show-DrvCleanup($d) {
     $ghosts = $d.Action -eq 'ghosts'
-    Show-Overlay $(if ($ghosts) { 'Отключённые устройства' } else { 'Лишние драйверы' }) $(if ($ghosts) {
-            'Отмеченные записи будут удалены из системы. Подключите устройство снова — Windows установит его заново.'
-        } else { 'Удалённый драйвер не вернуть без установщика. Если устройство подключается редко (принтер, донгл, телефон), оставьте его драйвер.' })
-    if (-not $ghosts) { Add-OvBox 'Сначала удалите отключённые устройства' @('Драйвер, который записан за отключённым устройством, Windows не удалит.', 'Отмечены только старые версии: новая версия того же драйвера остаётся.') '#2A2311' '#6B5418' '#F2CC60' }
-    $boxes = @()
-    foreach ($it in $d.Items) {
-        $cb = New-Object Windows.Controls.CheckBox
-        $cb.Foreground = Brush '#E6E8EB'; $cb.Margin = '0,0,0,6'; $cb.Tag = $it
-        $cb.Content = $(if ($ghosts) { "$($it.Name)   ·   $($it.Class)" } else {
-                "$($it.Provider) — $($it.Name) $($it.Version)$(if ($it.Date) { ' от ' + ([datetime]$it.Date).ToString('dd.MM.yyyy') })   ·   $($it.Class)$(if ($it.Old) { '   ·   старая версия' })" })
-        $cb.IsChecked = $ghosts -or $it.Old
-        [void]$script:OvBody.Children.Add($cb); $boxes += $cb
+    $rows = foreach ($it in $d.Items) {
+        if ($ghosts) {
+            @{ Title = $it.Name; Sub = $it.Id; Badge = $it.Class; BadgeBg = '#1E2430'; BadgeFg = '#9AA4B5'; Checked = $true; SearchText = "$($it.Name) $($it.Class) $($it.Id)"; Data = $it }
+        } else {
+            $dt = $(if ($it.Date) { ' от ' + ([datetime]$it.Date).ToString('dd.MM.yyyy') } else { '' })
+            @{
+                Title = "$($it.Provider) — $($it.Name)"
+                Sub = "Версия $($it.Version)$dt · $($it.Class)"
+                Badge = $(if ($it.Old) { 'старая версия' } else { $it.Class })
+                BadgeBg = $(if ($it.Old) { '#2E2610' } else { '#1E2430' })
+                BadgeFg = $(if ($it.Old) { '#F2CC60' } else { '#9AA4B5' })
+                Checked = [bool]$it.Old
+                SearchText = "$($it.Provider) $($it.Name) $($it.Version) $($it.Class)"
+                Data = $it
+            }
+        }
     }
-    Add-OvButton 'Отмена' { Hide-Overlay } $null
-    Add-OvButton 'Удалить отмеченное' { Invoke-DrvCleanup $script:DrvCleanAction @($script:DrvCleanBoxes | Where-Object { $_.IsChecked } | ForEach-Object { $_.Tag }) } $null 'Primary'
-    $script:DrvCleanAction = $d.Action; $script:DrvCleanBoxes = $boxes
+    $script:DrvCleanAction = $d.Action
+    Show-PickOverlay @{
+        Title = $(if ($ghosts) { 'Отключённые устройства' } else { 'Лишние драйверы' })
+        Sub = $(if ($ghosts) {
+                'Отмеченные записи будут удалены из системы. Подключите устройство снова — Windows установит его заново.'
+            } else { 'Удалённый драйвер не вернуть без установщика. Если устройство подключается редко (принтер, донгл, телефон), оставьте его драйвер.' })
+        Box = $(if (-not $ghosts) { @{ Title = 'Сначала удалите отключённые устройства'; Lines = @('Драйвер, который записан за отключённым устройством, Windows не удалит.', 'Отмечены только старые версии: новая версия того же драйвера остаётся.'); Bg = '#2A2311'; Border = '#6B5418'; Fg = '#F2CC60' } } else { $null })
+        Items = @($rows)
+        ShowSize = $false
+        OnConfirm = { param($sel) Invoke-DrvCleanup $script:DrvCleanAction $sel }
+    }
 }
 function Invoke-DrvCleanup([string]$action, $items) {
     if (-not $items.Count) { return }
@@ -166,5 +375,114 @@ function Invoke-DrvCleanup([string]$action, $items) {
     Show-Overlay 'Готово' "Удалено: $ok из $($items.Count)."
     if ($fail.Count) { Add-OvBox 'Не удалось удалить (драйвер используется или занят отключённым устройством; подробности в журнале)' $fail '#2A1416' '#6B2A2E' '#FF7B72' }
     Add-OvButton 'Готово' { $script:Overlay.Visibility = 'Collapsed'; Build-DevClean } $null 'Primary'
+}
+# Карточки остатков удалённых приложений и реестра; скан в фоне
+function Build-LeftoverClean {
+    if ($script:BgJobs['leftovers']) { return }
+    $script:LeftoverList.Children.Clear(); $script:LeftoverList.RowDefinitions.Clear()
+    $fns = @('Get-LeftoverCleanCards', 'Get-AppLeftoverFolders', 'Get-IgnoredLeftovers', 'Get-InstalledAppTokens', 'Get-NormalizedToken', 'Get-RegistryLeftovers', 'Resolve-CommandExe', 'Get-FilesSafe', 'Format-Size', 'Test-SafePath')
+    Start-Bg 'leftovers' $fns @{ CleanRoots = $script:CleanRoots; Lad = $Lad } { param($sync) Get-LeftoverCleanCards $sync } $null {
+        param($s)
+        if ($s.Error) { Write-Log "Остатки приложений: $($s.Error)"; return }
+        foreach ($d in @($s.Result)) { Add-Tile2 $script:LeftoverList (New-CleanActionCard $d { Show-LeftoverCleanup $this.Tag }) }
+    }
+}
+function Show-LeftoverCleanup($d) {
+    $isFiles = $d.Action -eq 'leftovers'
+    $rows = foreach ($it in $d.Items) {
+        if ($isFiles) {
+            $isMsix = $it.Root -eq 'Packages (MSIX)'
+            @{
+                Title = $it.Name
+                Sub = "$($it.Path) · изм. $($it.LastWrite)"
+                Right = Format-Size $it.Size
+                Badge = $it.Root
+                BadgeBg = $(if ($isMsix) { '#1E2A44' } else { '#1E2430' })
+                BadgeFg = $(if ($isMsix) { '#9DB4FF' } else { '#9AA4B5' })
+                Size = [long]$it.Size
+                Checked = [bool]$it.Checked
+                OpenPath = $it.Path
+                CanIgnore = ($it.Kind -ne 'installdir')
+                SearchText = "$($it.Name) $($it.Path) $($it.Root)"
+                Data = $it
+            }
+        } else {
+            @{
+                Title = $it.Name
+                Sub = $it.Details
+                Badge = $it.KindLabel
+                BadgeBg = '#241D36'
+                BadgeFg = '#C4A5FF'
+                Checked = [bool]$it.Checked
+                SearchText = "$($it.Name) $($it.KindLabel) $($it.Details)"
+                Data = $it
+            }
+        }
+    }
+    $script:LeftoverAction = $d.Action
+    Show-PickOverlay @{
+        Title = $(if ($isFiles) { 'Остатки удалённых приложений' } else { 'Хвосты в реестре' })
+        Sub = $(if ($isFiles) {
+                'Отмеченные папки будут перемещены в Корзину (если путь длиннее 260 символов — удалены напрямую).'
+            } else { 'Отмеченные записи ссылаются на несуществующие файлы. Перед удалением для каждой ветки сохранится .reg-бэкап.' })
+        Box = $(if ($isFiles) {
+                @{ Title = 'Проверьте список перед удалением'; Lines = @('Здесь могут оказаться portable-программы и сохранения игр, которых нет в списке установленных приложений.', 'По умолчанию отмечены только осиротевшие MSIX-пакеты.'); Bg = '#2A2311'; Border = '#6B5418'; Fg = '#F2CC60' }
+            } else {
+                @{ Title = 'Резервная копия реестра'; Lines = @("Бэкап сохраняется в $($script:DataDir)\reg-backups и добавляется в «Историю» для отката."); Bg = '#172336'; Border = '#284570'; Fg = '#8BB8FF' }
+            })
+        Items = @($rows)
+        ShowSize = $isFiles
+        OnConfirm = { param($sel) Invoke-LeftoverCleanup $script:LeftoverAction $sel }
+    }
+}
+function Invoke-LeftoverCleanup([string]$action, $items, [scriptblock]$OnDone) {
+    if (-not $items.Count) { return }
+    Show-Overlay 'Удаляю' 'Не закрывайте окно'
+    $script:OvProgress.Visibility = 'Visible'; Pump
+    $isFiles = $action -eq 'leftovers'
+    $backupDir = $(if (-not $isFiles) { Join-Path $script:DataDir ("reg-backups\" + (Get-Date -Format 'yyyyMMdd-HHmmss')) } else { $null })
+    $regFiles = New-Object System.Collections.ArrayList
+    $ok = 0; $fail = @(); $i = 0
+    foreach ($it in $items) {
+        $i++; $script:OvProgress.Value = 100 * $i / $items.Count
+        $script:OvSub.Text = $it.Name; Pump
+        if ($isFiles) {
+            $extra = $(if ($it.ExtraAllowed) { $it.ExtraAllowed } else { '' })
+            if (Remove-PathSafe $it.Path -Recycle -ExtraAllowed $extra) {
+                $ok++; Write-Log "Остатки (в корзину): $($it.Path)"
+            } else {
+                $fail += "$($it.Name) ($($it.Path))"; Write-Log "Не удалось удалить остаток: $($it.Path)"
+            }
+        } else {
+            $native = $(if ($it.NativePath) { $it.NativePath } else { $it.RegPath })
+            $regOut = Backup-RegistryKey $native $backupDir "$i-$($it.Kind)-$($it.Name)"
+            if (-not $regOut) {
+                $fail += "$($it.Name) — не удалось сохранить .reg-бэкап"; Write-Log "Бэкап реестра не удался: $native"
+                continue
+            }
+            try {
+                if ($it.Kind -eq 'run') { Remove-ItemProperty -LiteralPath $it.RegPath -Name $it.ValueName -Force -ErrorAction Stop }
+                else { Remove-Item -LiteralPath $it.RegPath -Recurse -Force -ErrorAction Stop }
+                [void]$regFiles.Add($regOut)
+                $ok++; Write-Log "Удалена запись реестра [$($it.KindLabel)]: $($it.Name) ($native)"
+            } catch {
+                $fail += "$($it.Name) — $($_.Exception.Message)"; Write-Log "Ошибка удаления записи реестра $($it.Name): $($_.Exception.Message)"
+            }
+        }
+    }
+    if (-not $isFiles -and $regFiles.Count -gt 0) {
+        $snapFile = Join-Path $script:DataDir ('snapshot-{0:yyyyMMdd-HHmmss}.json' -f (Get-Date))
+        $snapEntry = [pscustomobject]@{ Id = 'clean:reg'; Title = "Очистка реестра ($($regFiles.Count))"; Enable = $true; State = 'off'
+            Reg = @(); Svc = @(); Task = @(); Appx = @(); RegFile = $regFiles.ToArray() }
+        ConvertTo-Json -InputObject @($snapEntry) -Depth 6 | Set-Content -Path $snapFile -Encoding UTF8
+    }
+    Show-Overlay 'Готово' "Удалено: $ok из $($items.Count)."
+    if (-not $isFiles -and $ok -gt 0) { Add-OvText "Резервная копия реестра сохранена в: $backupDir (доступна в «Истории»)" '#8BB8FF' 12 '0,0,0,8' }
+    if ($fail.Count) { Add-OvBox 'Не удалось удалить (нет прав или объект занят; подробности в журнале)' $fail '#2A1416' '#6B2A2E' '#FF7B72' }
+    $script:LeftoverDone = $OnDone
+    Add-OvButton 'Готово' {
+        $script:Overlay.Visibility = 'Collapsed'
+        if ($script:LeftoverDone) { & $script:LeftoverDone } else { Build-LeftoverClean; Update-CleanTotal }
+    } $null 'Primary'
 }
 #endregion

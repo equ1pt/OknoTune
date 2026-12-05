@@ -61,6 +61,23 @@ $FixCatalog = @(
        Svc = (SvcV W32Time Manual)
        Start = 'W32Time'
        Run = { w32tm /resync /force | Out-Null } }
+    @{ Id = 'explorer'; Title = 'Перезапустить Проводник'
+       Desc = 'Перезапускает рабочий стол, панель задач и окна Проводника (Explorer). Помогает, если зависла панель задач или трей.'
+       Svc = @()
+       Run = { Stop-Process -Name explorer -Force -ErrorAction SilentlyContinue; Start-Sleep -Milliseconds 300; if (-not (Get-Process explorer -ErrorAction SilentlyContinue)) { Start-Process explorer.exe } } }
+    @{ Id = 'iconcache'; Title = 'Сбросить кэш иконок'
+       Desc = 'Удаляет кэш значков Windows и перезапускает Проводник. Помогает, если вместо иконок отображаются белые листы.'
+       Svc = @()
+       Run = {
+           Stop-Process -Name explorer -Force -ErrorAction SilentlyContinue; Start-Sleep -Milliseconds 300
+           Remove-Item "$env:LOCALAPPDATA\IconCache.db" -Force -ErrorAction SilentlyContinue
+           Remove-Item "$env:LOCALAPPDATA\Microsoft\Windows\Explorer\iconcache_*.db" -Force -ErrorAction SilentlyContinue
+           if (-not (Get-Process explorer -ErrorAction SilentlyContinue)) { Start-Process explorer.exe }
+       } }
+    @{ Id = 'netarp'; Title = 'Сбросить кэш ARP и DNS'
+       Desc = 'Очищает локальный кэш DNS-имён, таблицу ARP и NetBIOS-кэш без перезагрузки ПК.'
+       Svc = @()
+       Run = { ipconfig /flushdns | Out-Null; & arp -d * 2>&1 | Out-Null; & nbtstat -R 2>&1 | Out-Null } }
 )
 $RepairCatalog = @(
     @{ Title = 'Восстановить системные файлы'
@@ -140,66 +157,143 @@ function Invoke-Fix($f) {
     Write-Log "Исправление «$($f.Title)»: готово, ошибок $($bad.Count)"
     Show-Result $(if ($bad.Count) { 'Готово, но есть ошибки' } else { 'Готово' }) $ok $bad ([bool]$f.Reboot)
 }
-function Invoke-Dns([string]$name) {
-    $servers = $(if ($name) { $DnsCatalog[$name] } else { @() })
+function Invoke-Dns([string]$name, [string[]]$customServers) {
+    $servers = $(if ($customServers) { $customServers } elseif ($name) { $DnsCatalog[$name] } else { @() })
+    $label = $(if ($customServers) { $customServers -join ', ' } elseif ($name) { $name } else { 'автоматически' })
     $st = @(Get-DnsState)
     if (-not $st.Count) { [void][Windows.MessageBox]::Show($script:Win, 'Нет активного сетевого подключения.', 'OknoTune'); return }
-    Save-FixSnapshot ([pscustomobject]@{ Id = 'fix:dns'; Title = "DNS: $(if ($name) { $name } else { 'автоматически' })"; Enable = $true; State = 'off'
+    Save-FixSnapshot ([pscustomobject]@{ Id = 'fix:dns'; Title = "DNS: $label"; Enable = $true; State = 'off'
         Reg = @(); Svc = @(); Task = @(); Dns = $st })
     $ok = @(); $bad = @()
     foreach ($a in $st) {
-        try { Set-AdapterDns $a.Idx $servers; $ok += "$($a.Name): $(if ($name) { $servers -join ', ' } else { 'автоматически' })" } catch { $bad += "$($a.Name): $($_.Exception.Message)" }
+        try { Set-AdapterDns $a.Idx $servers; $ok += "$($a.Name): $(if ($servers.Count) { $servers -join ', ' } else { 'автоматически' })" } catch { $bad += "$($a.Name): $($_.Exception.Message)" }
     }
     ipconfig /flushdns | Out-Null
-    Write-Log "DNS: $(if ($name) { $name } else { 'автоматически' })"
+    Write-Log "DNS: $label"
     $script:DnsLabel.Text = Get-DnsLabel
     Show-Result $(if ($bad.Count) { 'Готово, но есть ошибки' } else { 'DNS изменён' }) $ok $bad $false
 }
+function Invoke-CustomDns {
+    $raw = $(if ($script:CustomDnsBox) { $script:CustomDnsBox.Text.Trim() } else { '' })
+    $parts = @($raw -split '[,;\s]+' | Where-Object { $_ })
+    $ipObj = $null
+    $valid = ($parts.Count -ge 1 -and $parts.Count -le 4)
+    if ($valid) {
+        foreach ($p in $parts) { if (-not [IPAddress]::TryParse($p, [ref]$ipObj)) { $valid = $false; break } }
+    }
+    if (-not $valid) {
+        [void][Windows.MessageBox]::Show($script:Win, 'Укажите 1–4 корректных IP-адреса DNS через запятую (например: 1.1.1.1, 8.8.8.8).', 'OknoTune')
+        return
+    }
+    Invoke-Dns '' $parts
+}
+function Get-DnsPings {
+    $targets = [ordered]@{ 'Cloudflare' = '1.1.1.1'; 'Google' = '8.8.8.8'; 'AdGuard' = '94.140.14.14' }
+    $res = @{}
+    $ping = New-Object System.Net.NetworkInformation.Ping
+    try {
+        foreach ($k in $targets.Keys) {
+            try {
+                $r = $ping.Send($targets[$k], 800)
+                if ($r.Status -eq 'Success') { $res[$k] = [int]$r.RoundtripTime }
+            } catch {}
+        }
+    } finally { $ping.Dispose() }
+    $res
+}
 
-# вид как в «Полезных программах»: заголовок группы и плитки по $cols в ряд
-function Add-FixGroup([string]$text, [int]$cols = 3) {
+$FixTileXaml = @'
+<Border xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" CornerRadius="8" Margin="0,0,8,6" Background="#171B22" BorderBrush="#232831" BorderThickness="1">
+ <Grid>
+  <Grid.ColumnDefinitions><ColumnDefinition Width="4"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+  <Border Name="Stripe" CornerRadius="7,0,0,7"/>
+  <StackPanel Grid.Column="1" Margin="10,7,6,7" VerticalAlignment="Center">
+   <WrapPanel>
+    <TextBlock Name="K" FontSize="10" FontWeight="SemiBold" Foreground="#6B7380" VerticalAlignment="Center"/>
+    <Button Name="More" Content="Подробнее ▾" Margin="8,0,0,0" VerticalAlignment="Center"/>
+   </WrapPanel>
+   <TextBlock Name="T" FontSize="12.5" FontWeight="SemiBold" Foreground="#E6E8EB" TextWrapping="Wrap" Margin="0,1,0,0"/>
+   <TextBlock Name="D" FontSize="11" Foreground="#8B93A1" TextWrapping="Wrap" Margin="0,4,0,0" Visibility="Collapsed"/>
+  </StackPanel>
+  <StackPanel Name="Btns" Grid.Column="2" VerticalAlignment="Center" Margin="4,7,10,7"/>
+ </Grid>
+</Border>
+'@
+function Add-FixGroup([string]$text, [int]$cols = 2) {
     $h = New-Object Windows.Controls.TextBlock
-    $h.Text = $text; $h.FontSize = 11; $h.FontWeight = 'SemiBold'; $h.Foreground = Brush '#6B7380'; $h.Margin = '2,12,0,8'
+    $h.Text = $text; $h.FontSize = 11; $h.FontWeight = 'SemiBold'; $h.Foreground = Brush '#6B7380'; $h.Margin = '2,10,0,6'
     [void]$script:FixList.Children.Add($h)
     $grid = New-Object Windows.Controls.Primitives.UniformGrid
-    $grid.Columns = $cols; $grid.Margin = '0,0,-10,0'
+    $grid.Columns = $cols; $grid.Margin = '0,0,-8,0'
     [void]$script:FixList.Children.Add($grid)
     $grid
 }
 function New-FixTile($grid, [string]$kind, [string]$title, [string]$desc, [string]$color) {
-    $tile = New-Xaml $AppTileXaml
-    $tile.FindName('K').Text = $kind; $tile.FindName('T').Text = $title; $tile.FindName('D').Text = $desc
-    $tile.FindName('Dot').Fill = Brush $color
+    $tile = New-Xaml $FixTileXaml
+    $tile.FindName('K').Text = $kind; $tile.FindName('T').Text = $title; $dTb = $tile.FindName('D'); $dTb.Text = $desc
+    $tile.FindName('Stripe').Background = Brush $color
+    $more = $tile.FindName('More'); $more.Style = $script:Styles.Link; $more.FontSize = 10.5; $more.Tag = $dTb
+    $more.Add_Click({
+        $open = $this.Tag.Visibility -ne 'Visible'
+        $this.Tag.Visibility = $(if ($open) { 'Visible' } else { 'Collapsed' })
+        $this.Content = $(if ($open) { 'Свернуть ▴' } else { 'Подробнее ▾' })
+    })
     [void]$grid.Children.Add($tile)
     $tile
 }
 function Build-Fixes {
     $script:FixList.Children.Clear()
-    $grid = Add-FixGroup 'ЧАСТЫЕ ПРОБЛЕМЫ'
+    $grid = Add-FixGroup 'ЧАСТЫЕ ПРОБЛЕМЫ' 2
     foreach ($f in $FixCatalog) {
         $tile = New-FixTile $grid $(if ($f.Reboot) { 'НУЖНА ПЕРЕЗАГРУЗКА' } else { 'ИСПРАВЛЕНИЕ' }) $f.Title $f.Desc '#4F8CFF'
-        [void]$tile.FindName('Btns').Children.Add((New-AppButton 'Исправить' $f 'Primary' { Confirm-Fix $this.Tag }))
+        $b = New-AppButton 'Исправить' $f 'Primary' { Confirm-Fix $this.Tag }
+        $b.Padding = '10,4'; $b.FontSize = 11.5; $b.Margin = '0'
+        [void]$tile.FindName('Btns').Children.Add($b)
     }
-    $grid = Add-FixGroup 'РЕМОНТ WINDOWS'
+    $grid = Add-FixGroup 'РЕМОНТ WINDOWS' 2
     foreach ($r in $RepairCatalog) {
         $tile = New-FixTile $grid 'ДОЛГО' $r.Title $r.Desc '#D29922'
-        [void]$tile.FindName('Btns').Children.Add((New-AppButton 'Запустить' $r.Cmd 'Primary' { Start-Process cmd.exe -ArgumentList "/c $($this.Tag)" }))
+        $b = New-AppButton 'Запустить' $r.Cmd 'Primary' { Start-Process cmd.exe -ArgumentList "/c $($this.Tag)" }
+        $b.Padding = '10,4'; $b.FontSize = 11.5; $b.Margin = '0'
+        [void]$tile.FindName('Btns').Children.Add($b)
     }
-    # одна широкая плитка: четыре кнопки DNS в узкую не влезут
     $grid = Add-FixGroup 'DNS-СЕРВЕР' 1
-    $card = New-FixTile $grid 'СЕТЬ' 'Сменить DNS' 'DNS превращает адреса сайтов в IP. Свой DNS иногда открывает сайты быстрее, а AdGuard ещё и режет рекламу. Прежний DNS сохранится в «Истории».' '#3FB950'
+    $card = New-Xaml $AppTileXaml; $card.Margin = '0,0,8,6'
+    $card.FindName('T').Text = 'Сменить DNS'
+    $card.FindName('D').Text = 'DNS превращает адреса сайтов в IP. Свой DNS иногда открывает сайты быстрее, а AdGuard ещё и режет рекламу. Прежний DNS сохранится в «Истории».'
+    $card.FindName('Dot').Fill = Brush '#3FB950'
     $script:DnsLabel = $card.FindName('K'); $script:DnsLabel.Foreground = Brush '#7FA8FF'; $script:DnsLabel.Text = 'Проверяю текущий DNS…'
-    # Get-NetAdapter занимает до секунды — читаем в фоне
+    [void]$grid.Children.Add($card)
     Start-Bg 'dns' @('Get-DnsLabel', 'Get-DnsState', 'Get-DnsAdapters', 'Get-RegRaw', 'Format-RegVal') @{ DnsCatalog = $DnsCatalog } { param($sync) Get-DnsLabel } $null {
         param($s) $script:DnsLabel.Text = $(if ($s.Error) { 'Не удалось прочитать текущий DNS' } else { "$($s.Result[0])" })
     }
     $btns = $card.FindName('Btns')
-    foreach ($k in $DnsCatalog.Keys) { [void]$btns.Children.Add((New-AppButton $k $k 'Btn' { Invoke-Dns $this.Tag })) }
+    $script:DnsBtns = @{}
+    foreach ($k in $DnsCatalog.Keys) {
+        $db = New-AppButton $k $k 'Btn' { Invoke-Dns $this.Tag }
+        $script:DnsBtns[$k] = $db
+        [void]$btns.Children.Add($db)
+    }
     [void]$btns.Children.Add((New-AppButton 'Автоматически' '' 'Btn' { Invoke-Dns '' }))
-    $grid = Add-FixGroup 'КЛАССИЧЕСКИЕ ОКНА WINDOWS'
+    $tb = New-Object Windows.Controls.TextBox
+    $tb.Style = $script:Styles.Search; $tb.Width = 210; $tb.Padding = '10,5'; $tb.Margin = '8,0,6,0'
+    $tb.ToolTip = 'Свой DNS через запятую, например: 1.1.1.1, 8.8.8.8'
+    $script:CustomDnsBox = $tb
+    [void]$btns.Children.Add($tb)
+    [void]$btns.Children.Add((New-AppButton 'Свой DNS' $null 'Btn' { Invoke-CustomDns }))
+    Start-Bg 'dnsping' @('Get-DnsPings') @{} { param($sync) Get-DnsPings } $null {
+        param($s)
+        if (-not $s.Error -and $s.Result -and $s.Result.Count) {
+            $res = $s.Result[0]
+            foreach ($k in @($script:DnsBtns.Keys)) {
+                if ($null -ne $res[$k]) { $script:DnsBtns[$k].Content = "$k · $($res[$k]) мс" }
+            }
+        }
+    }
+    $grid = Add-FixGroup 'КЛАССИЧЕСКИЕ ОКНА WINDOWS' 3
     foreach ($k in $ClassicLinks.Keys) {
         $b = New-AppButton $k $ClassicLinks[$k] 'Btn' { Start-Process $this.Tag }
-        $b.Margin = '0,0,10,10'; $b.Padding = '12,8'; $b.HorizontalAlignment = 'Stretch'
+        $b.Margin = '0,0,8,6'; $b.Padding = '10,6'; $b.HorizontalAlignment = 'Stretch'
         [void]$grid.Children.Add($b)
     }
     $script:FixBuilt = $true

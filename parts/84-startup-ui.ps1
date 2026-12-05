@@ -1,18 +1,24 @@
 ﻿#region Startup UI
 $SuXaml = @'
-<Border xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" CornerRadius="10" Margin="0,0,0,10" Background="#171B22" BorderBrush="#232831" BorderThickness="1">
+<Border xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" CornerRadius="8" Margin="0,0,0,6" Background="#171B22" BorderBrush="#232831" BorderThickness="1">
  <Grid>
-  <Grid.ColumnDefinitions><ColumnDefinition Width="5"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-  <Border Name="Stripe" CornerRadius="9,0,0,9"/>
-  <StackPanel Grid.Column="1" Margin="16,13,8,13">
-   <TextBlock Name="K" FontSize="11" Foreground="#6B7380"/>
-   <TextBlock Name="T" FontSize="15" FontWeight="SemiBold" Foreground="#E6E8EB" TextTrimming="CharacterEllipsis" Margin="0,4,0,0"/>
-   <TextBlock Name="Cm" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" Foreground="#8B93A1" FontSize="12" Margin="0,4,0,0"/>
+  <Grid.ColumnDefinitions><ColumnDefinition Width="4"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+  <Border Name="Stripe" CornerRadius="7,0,0,7"/>
+  <StackPanel Grid.Column="1" Margin="10,7,6,7" VerticalAlignment="Center">
+   <WrapPanel>
+    <TextBlock Name="K" FontSize="10" FontWeight="SemiBold" Foreground="#6B7380" VerticalAlignment="Center"/>
+    <Border Name="MissBadge" CornerRadius="6" Padding="6,0" Background="#2A1416" BorderBrush="#6B2A2E" BorderThickness="1" Margin="8,0,0,0" VerticalAlignment="Center" Visibility="Collapsed">
+     <TextBlock Text="файл не найден" FontSize="10" FontWeight="SemiBold" Foreground="#FF7B72"/>
+    </Border>
+   </WrapPanel>
+   <TextBlock Name="T" FontSize="12.5" FontWeight="SemiBold" Foreground="#E6E8EB" TextTrimming="CharacterEllipsis" Margin="0,1,0,0"/>
+   <TextBlock Name="Cm" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" Foreground="#8B93A1" FontSize="11" Margin="0,2,0,0"/>
   </StackPanel>
-  <StackPanel Grid.Column="2" VerticalAlignment="Center" Margin="20,0,18,0">
-   <TextBlock Name="S" FontSize="12" HorizontalAlignment="Right" Margin="0,0,0,7" TextTrimming="CharacterEllipsis" MaxWidth="260"/>
-   <CheckBox Name="C" HorizontalAlignment="Right"/>
+  <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center" Margin="6,0,8,0">
+   <TextBlock Name="S" FontSize="11" VerticalAlignment="Center" Margin="0,0,8,0" TextTrimming="CharacterEllipsis" MaxWidth="220"/>
+   <Button Name="OpenBtn" Content="&#xE838;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="12" Padding="7,4" ToolTip="Открыть расположение файла" Visibility="Collapsed"/>
   </StackPanel>
+  <CheckBox Name="C" Grid.Column="3" VerticalAlignment="Center" Margin="4,0,10,0"/>
  </Grid>
 </Border>
 '@
@@ -35,16 +41,33 @@ function Update-StartupPending {
     $on = @($script:StartupItems | Where-Object { $_.On }).Count
     $script:SuSummary.Text = "Записей: $($script:StartupItems.Count)  ·  запускается при входе: $on. Зелёная полоска — активно, жёлтая — отключено в Диспетчере задач, серая — отключено здесь."
 }
+function Filter-Startup {
+    if (-not $script:StartupItems) { return }
+    $q = $(if ($script:SuSearch) { $script:SuSearch.Text.Trim() } else { '' })
+    foreach ($it in $script:StartupItems) {
+        if (-not $it.Card) { continue }
+        $txt = "$($it.Name) $($it.Command) $($it.Label)"
+        $vis = (-not $q -or $txt.IndexOf($q, [StringComparison]::OrdinalIgnoreCase) -ge 0)
+        $it.Card.Visibility = $(if ($vis) { 'Visible' } else { 'Collapsed' })
+    }
+}
 function Build-Startup {
     $script:SuList.Children.Clear()
     $script:SuStatus.Text = 'Проверяю автозагрузку…'; Pump
     $script:StartupItems = @(Get-StartupItems | Sort-Object Kind, Name)
     foreach ($it in $script:StartupItems) {
         $card = New-Xaml $SuXaml
-        $card.FindName('K').Text = $it.Label
+        $card.FindName('K').Text = $it.Label.ToUpper()
         $card.FindName('T').Text = $it.Name
         $cm = $card.FindName('Cm'); $cm.Text = $it.Command; $cm.ToolTip = $it.Command
-        $card.FindName('Stripe').Background = Brush $(if ($it.OknoTuneOff) { '#6B7380' } elseif ($it.TmOff) { '#D29922' } else { '#3FB950' })
+        $card.FindName('Stripe').Background = Brush $(if ($it.Missing) { '#F85149' } elseif ($it.OknoTuneOff) { '#6B7380' } elseif ($it.TmOff) { '#D29922' } else { '#3FB950' })
+        if ($it.Missing) { $card.FindName('MissBadge').Visibility = 'Visible' }
+        $openBtn = $card.FindName('OpenBtn')
+        if ($it.ExePath -and (Test-Path -LiteralPath $it.ExePath)) {
+            $openBtn.Style = $script:Styles.Btn; $openBtn.Padding = '7,4'; $openBtn.FontSize = 12
+            $openBtn.Tag = $it.ExePath; $openBtn.Visibility = 'Visible'
+            $openBtn.Add_Click({ Start-Process explorer.exe -ArgumentList "/select,`"$($this.Tag)`"" })
+        }
         $cb = $card.FindName('C'); $cb.Style = $script:Styles.Toggle; $cb.IsChecked = $it.On; $cb.Tag = $it
         $cb.Add_Click({ Update-StartupCard $this.Tag; Update-StartupPending })
         $it | Add-Member -MemberType NoteProperty -Name Card -Value $card -Force
@@ -55,6 +78,7 @@ function Build-Startup {
     $script:StartupBuilt = $true
     if (-not $script:StartupItems.Count) { $script:SuStatus.Text = 'В автозагрузке пусто.' }
     else { $script:SuStatus.Text = 'Переключатель включён — программа запускается при входе в Windows.' }
+    Filter-Startup
     Update-StartupPending
 }
 function Confirm-Startup {

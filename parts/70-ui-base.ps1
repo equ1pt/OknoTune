@@ -34,6 +34,23 @@ $Xaml = @'
      </ControlTemplate.Triggers>
     </ControlTemplate></Setter.Value></Setter>
   </Style>
+  <Style x:Key="Check" TargetType="CheckBox">
+   <Setter Property="Cursor" Value="Hand"/><Setter Property="Focusable" Value="False"/>
+   <Setter Property="Template"><Setter.Value>
+    <ControlTemplate TargetType="CheckBox">
+     <Border x:Name="Box" Width="18" Height="18" CornerRadius="5" Background="#1C2129" BorderBrush="#3A414D" BorderThickness="1.5">
+      <TextBlock x:Name="Tick" Text="&#xE73E;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="10" FontWeight="Bold" Foreground="White" HorizontalAlignment="Center" VerticalAlignment="Center" Visibility="Collapsed"/>
+     </Border>
+     <ControlTemplate.Triggers>
+      <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Box" Property="BorderBrush" Value="#4F8CFF"/><Setter TargetName="Box" Property="Background" Value="#222936"/></Trigger>
+      <Trigger Property="IsChecked" Value="True">
+       <Setter TargetName="Box" Property="Background" Value="#4F8CFF"/><Setter TargetName="Box" Property="BorderBrush" Value="#4F8CFF"/>
+       <Setter TargetName="Tick" Property="Visibility" Value="Visible"/>
+      </Trigger>
+      <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="0.35"/></Trigger>
+     </ControlTemplate.Triggers>
+    </ControlTemplate></Setter.Value></Setter>
+  </Style>
   <Style x:Key="Btn" TargetType="Button">
    <Setter Property="Foreground" Value="#E6E8EB"/><Setter Property="Background" Value="#1C2129"/><Setter Property="BorderBrush" Value="#2E3540"/>
    <Setter Property="Padding" Value="14,8"/><Setter Property="Cursor" Value="Hand"/><Setter Property="FontSize" Value="13"/>
@@ -122,9 +139,10 @@ $Xaml = @'
   </Style>
   <Style x:Key="Search" TargetType="TextBox">
    <Setter Property="Foreground" Value="#E6E8EB"/><Setter Property="CaretBrush" Value="#E6E8EB"/><Setter Property="FontSize" Value="13"/>
+   <Setter Property="Padding" Value="32,7,10,7"/>
    <Setter Property="Template"><Setter.Value>
     <ControlTemplate TargetType="TextBox">
-     <Border x:Name="B" Background="#161A20" BorderBrush="#2A303A" BorderThickness="1" CornerRadius="8" Padding="32,7,10,7">
+     <Border x:Name="B" Background="#161A20" BorderBrush="#2A303A" BorderThickness="1" CornerRadius="8" Padding="{TemplateBinding Padding}">
       <ScrollViewer x:Name="PART_ContentHost"/>
      </Border>
      <ControlTemplate.Triggers><Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="B" Property="BorderBrush" Value="#4F8CFF"/></Trigger></ControlTemplate.Triggers>
@@ -188,6 +206,13 @@ $Xaml = @'
        <Button x:Name="BtnReboot2" Grid.Column="1" Content="Перезагрузить" Style="{StaticResource Warn}"/>
       </Grid>
      </Border>
+     <Border x:Name="UpdateBanner" Visibility="Collapsed" Background="#16213A" BorderBrush="#2B4A86" BorderThickness="1" CornerRadius="12" Padding="20,14" Margin="0,12,0,0">
+      <Grid>
+       <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+       <TextBlock x:Name="UpdateText" Foreground="#CFE0FF" FontSize="13" VerticalAlignment="Center"/>
+       <Button x:Name="BtnUpdate" Grid.Column="1" Content="Обновить" Style="{StaticResource Primary}"/>
+      </Grid>
+     </Border>
      <!-- плитки с Tag ведут в раздел меню с этим тегом (обработчик в 90-main) -->
      <TextBlock Text="СОСТОЯНИЕ" FontSize="11" FontWeight="SemiBold" Foreground="#6B7380" Margin="2,24,0,8"/>
      <UniformGrid Columns="3" Margin="0,0,-10,0">
@@ -210,12 +235,35 @@ $Xaml = @'
         <TextBlock x:Name="HomeSnaps" FontSize="24" FontWeight="SemiBold" Margin="0,4,0,0"/>
        </StackPanel>
       </Button>
+      <Button Style="{StaticResource Tile}" Tag="clean" ToolTip="Открыть очистку диска">
+       <StackPanel>
+        <TextBlock Text="Свободно на системном диске" FontSize="12" Foreground="#8B93A1"/>
+        <TextBlock x:Name="HomeDisk" FontSize="22" FontWeight="SemiBold" Margin="0,4,0,0"/>
+        <ProgressBar x:Name="HomeDiskBar" Height="4" Margin="0,8,0,0" Foreground="#4F8CFF" Background="#232A35" BorderThickness="0"/>
+       </StackPanel>
+      </Button>
+      <Button Style="{StaticResource Tile}" Tag="startup" ToolTip="Открыть автозагрузку">
+       <StackPanel>
+        <TextBlock Text="В автозагрузке сейчас" FontSize="12" Foreground="#8B93A1"/>
+        <TextBlock x:Name="HomeStartup" FontSize="22" FontWeight="SemiBold" Margin="0,4,0,0"/>
+       </StackPanel>
+      </Button>
+      <Button Style="{StaticResource Tile}" Tag="drivers" ToolTip="Проверить драйверы">
+       <StackPanel>
+        <TextBlock Text="Драйвер видеокарты" FontSize="12" Foreground="#8B93A1"/>
+        <TextBlock x:Name="HomeGpu" FontSize="16" FontWeight="SemiBold" Margin="0,6,0,0" TextTrimming="CharacterEllipsis"/>
+       </StackPanel>
+      </Button>
      </UniformGrid>
      <TextBlock Text="ИНСТРУМЕНТЫ" FontSize="11" FontWeight="SemiBold" Foreground="#6B7380" Margin="2,14,0,8"/>
      <UniformGrid Columns="3" Margin="0,0,-10,0">
       <Button Style="{StaticResource Tile}" Tag="clean">
        <DockPanel><TextBlock Text="&#xE74D;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="20" Foreground="#7FA8FF" Margin="0,2,14,0" VerticalAlignment="Top"/>
         <StackPanel><TextBlock Text="Очистка" FontSize="14" FontWeight="SemiBold"/><TextBlock Text="Временные файлы, кэш, старые драйверы" FontSize="12" Foreground="#8B93A1" TextWrapping="Wrap" Margin="0,3,0,0"/></StackPanel></DockPanel>
+      </Button>
+      <Button Style="{StaticResource Tile}" Tag="uninstall">
+       <DockPanel><TextBlock Text="&#xE71D;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="20" Foreground="#7FA8FF" Margin="0,2,14,0" VerticalAlignment="Top"/>
+        <StackPanel><TextBlock Text="Удаление программ" FontSize="14" FontWeight="SemiBold"/><TextBlock Text="Деинсталлятор с доочисткой хвостов" FontSize="12" Foreground="#8B93A1" TextWrapping="Wrap" Margin="0,3,0,0"/></StackPanel></DockPanel>
       </Button>
       <Button Style="{StaticResource Tile}" Tag="fixes">
        <DockPanel><TextBlock Text="&#xE9D9;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="20" Foreground="#7FA8FF" Margin="0,2,14,0" VerticalAlignment="Top"/>
@@ -335,9 +383,11 @@ $Xaml = @'
     </StackPanel>
     <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" Padding="40,0,32,12">
      <StackPanel MaxWidth="910" HorizontalAlignment="Stretch">
-      <Grid x:Name="CleanList" Margin="0,0,-10,0"><Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition/></Grid.ColumnDefinitions></Grid>
-      <TextBlock Text="УСТРОЙСТВА И ДРАЙВЕРЫ" FontSize="11" FontWeight="SemiBold" Foreground="#6B7380" Margin="2,14,0,8"/>
-      <Grid x:Name="DevList" Margin="0,0,-10,0"><Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition/></Grid.ColumnDefinitions></Grid>
+      <Grid x:Name="CleanList" Margin="0,0,-8,0"><Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition/></Grid.ColumnDefinitions></Grid>
+      <TextBlock Text="ОСТАТКИ УДАЛЁННЫХ ПРИЛОЖЕНИЙ" FontSize="11" FontWeight="SemiBold" Foreground="#6B7380" Margin="2,10,0,6"/>
+      <Grid x:Name="LeftoverList" Margin="0,0,-8,0"><Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition/></Grid.ColumnDefinitions></Grid>
+      <TextBlock Text="УСТРОЙСТВА И ДРАЙВЕРЫ" FontSize="11" FontWeight="SemiBold" Foreground="#6B7380" Margin="2,10,0,6"/>
+      <Grid x:Name="DevList" Margin="0,0,-8,0"><Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition/></Grid.ColumnDefinitions></Grid>
      </StackPanel>
     </ScrollViewer>
     <Border Grid.Row="2" Background="#13161C" BorderBrush="#1E232B" BorderThickness="0,1,0,0" Padding="40,14">
@@ -407,9 +457,19 @@ $Xaml = @'
    <Grid x:Name="StartupView" Visibility="Collapsed">
     <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
     <StackPanel Margin="40,30,40,14">
-     <TextBlock Text="Автозагрузка" FontSize="26" FontWeight="SemiBold"/>
-     <TextBlock Text="Программы, которые Windows запускает при входе в систему. Отключение обратимо: OknoTune хранит отключённую запись и возвращает её одним нажатием." Foreground="#8B93A1" FontSize="13" Margin="0,6,0,0" TextWrapping="Wrap"/>
-     <Border Background="#171B22" BorderBrush="#232831" BorderThickness="1" CornerRadius="14" Padding="24,14" Margin="0,16,0,0" MaxWidth="900" HorizontalAlignment="Stretch">
+     <Grid>
+      <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+      <StackPanel>
+       <TextBlock Text="Автозагрузка" FontSize="26" FontWeight="SemiBold"/>
+       <TextBlock Text="Реестр, папка автозагрузки и задачи планировщика. Отключение обратимо: OknoTune хранит отключённую запись и возвращает её одним нажатием." Foreground="#8B93A1" FontSize="13" Margin="0,6,0,0" TextWrapping="Wrap"/>
+      </StackPanel>
+      <Grid Grid.Column="1" Width="220" VerticalAlignment="Top" Margin="16,4,0,0">
+       <TextBox x:Name="SuSearch" Style="{StaticResource Search}"/>
+       <TextBlock Text="&#xE721;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" Foreground="#6B7380" FontSize="13" Margin="12,0,0,0" VerticalAlignment="Center" IsHitTestVisible="False"/>
+       <TextBlock x:Name="SuSearchHint" Text="Поиск" Foreground="#6B7380" FontSize="13" Margin="33,0,0,0" VerticalAlignment="Center" IsHitTestVisible="False"/>
+      </Grid>
+     </Grid>
+     <Border Background="#171B22" BorderBrush="#232831" BorderThickness="1" CornerRadius="14" Padding="24,14" Margin="0,14,0,0" MaxWidth="900" HorizontalAlignment="Stretch">
       <TextBlock x:Name="SuSummary" FontSize="13" Foreground="#AEB4BF" TextWrapping="Wrap"/>
      </Border>
     </StackPanel>
@@ -424,6 +484,38 @@ $Xaml = @'
        <Button x:Name="BtnSuRescan" Content="Проверить заново" Style="{StaticResource Btn}" Margin="0,0,8,0"/>
        <Button x:Name="BtnSuApply" Content="Применить" Style="{StaticResource Primary}" IsEnabled="False"/>
       </StackPanel>
+     </Grid>
+    </Border>
+   </Grid>
+
+   <!-- Uninstall -->
+   <Grid x:Name="UninstallView" Visibility="Collapsed">
+    <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+    <StackPanel Margin="40,30,40,14">
+     <Grid>
+      <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+      <StackPanel>
+       <TextBlock Text="Удаление программ" FontSize="26" FontWeight="SemiBold"/>
+       <TextBlock Text="Запускает штатный деинсталлятор программы, а затем ищет оставшиеся папки и битые записи реестра для доочистки." Foreground="#8B93A1" FontSize="13" Margin="0,6,0,0" TextWrapping="Wrap"/>
+      </StackPanel>
+      <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Top" Margin="16,4,0,0">
+       <Button x:Name="BtnUnSort" Content="Сортировка: по имени" Style="{StaticResource Btn}" Margin="0,0,8,0"/>
+       <Grid Width="220">
+        <TextBox x:Name="UnSearch" Style="{StaticResource Search}"/>
+        <TextBlock Text="&#xE721;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" Foreground="#6B7380" FontSize="13" Margin="12,0,0,0" VerticalAlignment="Center" IsHitTestVisible="False"/>
+        <TextBlock x:Name="UnSearchHint" Text="Поиск" Foreground="#6B7380" FontSize="13" Margin="33,0,0,0" VerticalAlignment="Center" IsHitTestVisible="False"/>
+       </Grid>
+      </StackPanel>
+     </Grid>
+    </StackPanel>
+    <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" Padding="40,0,32,12">
+     <StackPanel x:Name="UnList" MaxWidth="900" HorizontalAlignment="Stretch"/>
+    </ScrollViewer>
+    <Border Grid.Row="2" Background="#13161C" BorderBrush="#1E232B" BorderThickness="0,1,0,0" Padding="40,14">
+     <Grid>
+      <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+      <TextBlock x:Name="UnStatus" FontSize="13" Foreground="#AEB4BF" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+      <Button x:Name="BtnUnRescan" Grid.Column="1" Content="Обновить список" Style="{StaticResource Btn}"/>
      </Grid>
     </Border>
    </Grid>
@@ -452,7 +544,7 @@ $Xaml = @'
 
   <!-- Overlay dialog -->
   <Grid x:Name="Overlay" Grid.ColumnSpan="2" Background="#B3080A0E" Visibility="Collapsed">
-   <Border Width="660" MaxHeight="680" Background="#151920" BorderBrush="#2A303A" BorderThickness="1" CornerRadius="14" VerticalAlignment="Center" HorizontalAlignment="Center">
+   <Border Width="720" MaxHeight="720" Background="#151920" BorderBrush="#2A303A" BorderThickness="1" CornerRadius="14" VerticalAlignment="Center" HorizontalAlignment="Center">
     <Grid Margin="28,24">
      <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
      <StackPanel>
@@ -544,17 +636,18 @@ $HistXaml = @'
 '@
 
 $script:Win = [Windows.Markup.XamlReader]::Parse($Xaml)
-foreach ($n in 'Nav', 'SysInfo', 'BtnLog', 'HomeView', 'HomeCount', 'HomeBar', 'HomeApps', 'HomeSnaps', 'HomePlan', 'RebootBanner', 'BtnReboot2', 'BtnStart', 'BtnManual',
+foreach ($n in 'Nav', 'SysInfo', 'BtnLog', 'HomeView', 'HomeCount', 'HomeBar', 'HomeApps', 'HomeSnaps', 'HomePlan', 'HomeDisk', 'HomeDiskBar', 'HomeStartup', 'HomeGpu', 'RebootBanner', 'BtnReboot2', 'UpdateBanner', 'UpdateText', 'BtnUpdate', 'BtnStart', 'BtnManual',
                'WizardView', 'WizList', 'WizCount', 'WizBack', 'WizNext', 'ListView', 'Heading', 'SubHeading', 'BtnSafe', 'Search', 'SearchHint',
                'ChipPending', 'ChipSafe', 'ChipReboot', 'List', 'HistoryView', 'HistSub', 'HistList', 'BtnHistClear', 'Loading', 'Footer', 'Status', 'BtnReboot', 'BtnReset', 'BtnApply',
                'Overlay', 'OvTitle', 'OvSub', 'OvBody', 'OvProgress', 'OvLeft', 'OvButtons',
-               'CleanView', 'CleanTotal', 'CleanDisk', 'CleanList', 'DevList', 'CleanStatus', 'BtnCleanMgr', 'BtnRescan', 'BtnClean',
-               'StartupView', 'SuSummary', 'SuList', 'SuStatus', 'BtnSuRescan', 'BtnSuApply',
+               'CleanView', 'CleanTotal', 'CleanDisk', 'CleanList', 'LeftoverList', 'DevList', 'CleanStatus', 'BtnCleanMgr', 'BtnRescan', 'BtnClean',
+               'StartupView', 'SuSummary', 'SuList', 'SuStatus', 'BtnSuRescan', 'BtnSuApply', 'SuSearch', 'SuSearchHint',
+               'UninstallView', 'UnSearch', 'UnSearchHint', 'BtnUnSort', 'UnList', 'UnStatus', 'BtnUnRescan',
                'DriversView', 'DrvList', 'DrvStatus', 'BtnWuDrivers', 'BtnDevMgr', 'BtnDrvRescan', 'AppsView', 'AppsList', 'FixView', 'FixList', 'BtnProfSave', 'BtnProfLoad', 'Busy', 'BusyText', 'BusyBar', 'CleanBar', 'BtnReport') {
     Set-Variable -Scope Script -Name $n -Value $script:Win.FindName($n)
 }
 $script:Styles = @{}
-foreach ($s in 'Toggle', 'Btn', 'Primary', 'Warn', 'Link', 'Seg') { $script:Styles[$s] = $script:Win.FindResource($s) }
+foreach ($s in 'Toggle', 'Check', 'Btn', 'Primary', 'Warn', 'Link', 'Seg', 'Search') { $script:Styles[$s] = $script:Win.FindResource($s) }
 $bc = New-Object Windows.Media.BrushConverter
 function Brush([string]$hex) { $bc.ConvertFromString($hex) }
 function New-Xaml([string]$x) { [Windows.Markup.XamlReader]::Parse($x) }
@@ -578,7 +671,7 @@ $Cats = [ordered]@{ 'Приватность' = 0xE72E; 'Реклама' = 0xE789
                     'Безопасность' = 0xEA18; 'Удобство' = 0xE771; 'Компоненты' = 0xE7B8; 'Приложения' = 0xE719 }
 $ImpactColor = @{ none = '#3FB950'; minor = '#D29922'; breaks = '#F85149'; remove = '#A371F7' }
 $ImpactText = @{ none = 'Ничего не теряете'; minor = 'Мелкие ограничения'; breaks = 'Отключается функция Windows'; remove = 'Удаление приложения' }
-$WarnColor = @{ minor = '#E3B341'; breaks = '#FF7B72'; remove = '#C4A5FF' }
+$WarnColor = @{ none = '#E3B341'; minor = '#E3B341'; breaks = '#FF7B72'; remove = '#C4A5FF' }
 $script:CurCat = 'Все'; $script:CurView = 'home'; $script:Answers = @{}; $script:NavBusy = $false
 $script:Headers = @{}; $script:CatGrids = @{}; $script:NavItems = @{}; $script:QRadios = @{}
 $script:Ru = [Globalization.CultureInfo]'ru-RU'

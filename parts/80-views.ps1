@@ -114,7 +114,7 @@ function Start-FadeIn($el) {
 }
 function Show-View([string]$v) {
     $script:CurView = $v
-    $views = @{ home = $script:HomeView; wizard = $script:WizardView; list = $script:ListView; history = $script:HistoryView; clean = $script:CleanView; startup = $script:StartupView; drivers = $script:DriversView; apps = $script:AppsView; fixes = $script:FixView }
+    $views = @{ home = $script:HomeView; wizard = $script:WizardView; list = $script:ListView; history = $script:HistoryView; clean = $script:CleanView; uninstall = $script:UninstallView; startup = $script:StartupView; drivers = $script:DriversView; apps = $script:AppsView; fixes = $script:FixView }
     foreach ($k in $views.Keys) { $views[$k].Visibility = $(if ($k -eq $v) { 'Visible' } else { 'Collapsed' }) }
     # анимируем только смену раздела или категории: Hide-Overlay снова показывает тот же раздел
     $key = "$v|$(if ($v -eq 'list') { $script:CurCat })"
@@ -123,6 +123,7 @@ function Show-View([string]$v) {
     switch ($v) {
         'home' { Update-Home } 'history' { Build-History } 'list' { Update-Pending; Update-View }
         'clean' { if (-not $script:CleanBuilt) { Build-Clean } }
+        'uninstall' { if (-not $script:UnBuilt) { Invoke-Busy 'Читаю список программ…' { Build-Uninstall } } }
         'startup' { if (-not $script:StartupBuilt) { Invoke-Busy 'Проверяю автозагрузку…' { Build-Startup } } }
         'drivers' { if (-not $script:DrvBuilt) { Build-Drivers } }
         'apps' { if (-not $script:AppsBuilt) { Build-Apps } }
@@ -149,6 +150,45 @@ function Update-Home {
     $script:HomeSnaps.Text = "$snaps"
     $n = Get-PlanCount (Get-Answers)
     $script:HomePlan.Text = $(if ($n) { "Без вопросов уже можно улучшить настроек: $n. После ответов, скорее всего, больше." } else { 'Основное уже настроено. Ответы на вопросы помогут донастроить остальное.' })
+    try {
+        $dsk = Get-CimInstance Win32_LogicalDisk -Filter "DeviceID='$env:SystemDrive'" -ErrorAction Stop
+        $script:HomeDisk.Text = "$(Format-Size $dsk.FreeSpace) из $(Format-Size $dsk.Size)"
+        $script:HomeDiskBar.Maximum = [Math]::Max(1, [double]$dsk.Size)
+        $script:HomeDiskBar.Value = [double]($dsk.Size - $dsk.FreeSpace)
+    } catch { $script:HomeDisk.Text = '—' }
+    if ($script:StartupBuilt -and $script:StartupItems) {
+        $onSu = @($script:StartupItems | Where-Object { $_.On }).Count
+        $script:HomeStartup.Text = "$onSu активных из $($script:StartupItems.Count)"
+    }
+    if (-not $script:HomeHealthDone -and -not $script:BgJobs['homehealth']) {
+        $script:HomeStartup.Text = '…'; $script:HomeGpu.Text = '…'
+        $fns = @('Get-StartupItems', 'Get-ApprovedMap', 'Open-Key', 'Get-RegRaw', 'Resolve-CommandExe', 'Get-AgeMonths', 'Format-Age')
+        Start-Bg 'homehealth' $fns @{ RunKeys = $script:RunKeys; StartupFolders = $script:StartupFolders; SuOffExt = $SuOffExt } {
+            param($sync)
+            $su = @(Get-StartupItems)
+            $suOn = @($su | Where-Object { $_.On }).Count
+            $gpuTxt = 'не найден'
+            try {
+                $gpu = Get-CimInstance Win32_VideoController -ErrorAction SilentlyContinue | Where-Object { $_.PNPDeviceID -notmatch 'ROOT\\|SWD\\' } | Select-Object -First 1
+                if ($gpu) {
+                    $m = Get-AgeMonths $gpu.DriverDate
+                    $age = $(if ($null -ne $m) { Format-Age $gpu.DriverDate } else { '' })
+                    $gpuTxt = "$($gpu.Name)$(if ($age) { " ($age)" })"
+                }
+            } catch {}
+            @{ SuText = "$suOn активных из $($su.Count)"; GpuText = $gpuTxt }
+        } $null {
+            param($s)
+            $script:HomeHealthDone = $true
+            if (-not $s.Error -and $s.Result -and $s.Result.Count) {
+                $r = $s.Result[0]
+                $script:HomeStartup.Text = $r.SuText
+                $script:HomeGpu.Text = $r.GpuText
+            } else {
+                $script:HomeStartup.Text = '—'; $script:HomeGpu.Text = '—'
+            }
+        }
+    }
     Update-RebootUi
 }
 function Update-WizCount {
@@ -379,6 +419,7 @@ function Confirm-Undo([string]$path) {
             $pk = @($e.Appx | Where-Object { $_ })
             $(if ($pk.Count) { "  —  приложение не вернётся, ставьте из Store (пакет: $($pk[0]))" } else { '  —  приложение не вернётся, ставьте из Store' })
         } elseif ($e.Id -like 'startup:*') { '  —  автозагрузка вернётся, как было' }
+        elseif ($e.Id -like 'clean:reg*') { '  —  удалённые записи реестра восстановятся из .reg-бэкапа' }
         elseif ($e.Id -eq 'fix:dns') { '  —  вернётся прежний DNS' }
         elseif ($e.Id -like 'fix:*') { '  —  службы снова будут отключены' } else { '' })
         Add-OvLine (Get-SnapTitle $e) $note '#6B7380'

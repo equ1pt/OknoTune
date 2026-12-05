@@ -72,9 +72,31 @@ function Get-StartupItems {
             }
         }
     }
+    try {
+        foreach ($t in (Get-ScheduledTask -ErrorAction SilentlyContinue)) {
+            if ($t.TaskPath -like '\Microsoft\*') { continue }
+            $hasTrigger = @($t.Triggers | Where-Object { $_.CimClass.CimClassName -in 'MSFT_TaskLogonTrigger', 'MSFT_TaskBootTrigger' }).Count -gt 0
+            if (-not $hasTrigger) { continue }
+            $act = @($t.Actions | Where-Object { $_.Execute }) | Select-Object -First 1
+            if (-not $act) { continue }
+            $cmd = "$($act.Execute) $($act.Arguments)".Trim()
+            $list.Add([pscustomobject]@{ Kind = 'task'; Path = $t.TaskPath; Name = $t.TaskName; TaskFull = "$($t.TaskPath)$($t.TaskName)"; Command = $cmd; Label = 'планировщик задач'
+                Approved = $null; OknoTuneOff = $false; TmOff = $false; On = ($t.State -ne 'Disabled') })
+        }
+    } catch {}
+    foreach ($it in $list) {
+        $exe = $(if ($it.Kind -eq 'file') { $it.Path } else { Resolve-CommandExe "$($it.Command)" })
+        $miss = [bool]($exe -and $exe -notmatch '\\WindowsApps\\' -and -not (Test-Path -LiteralPath $exe))
+        $it | Add-Member -MemberType NoteProperty -Name ExePath -Value $exe -Force
+        $it | Add-Member -MemberType NoteProperty -Name Missing -Value $miss -Force
+    }
     $list
 }
 function Set-StartupState($it, [bool]$on) {
+    if ($it.Kind -eq 'task') {
+        Set-TaskEnabled $it.TaskFull $on
+        return
+    }
     if ($it.Kind -eq 'reg') {
         $bk = "$($it.Path)\OknoTuneDisabled"
         if ($on) {
@@ -98,9 +120,13 @@ function Set-StartupState($it, [bool]$on) {
         }
     }
     # снять метку «отключено в Диспетчере задач», иначе включённая запись может не запуститься
-    Remove-Reg $it.Approved $it.Name
+    if ($it.Approved) { Remove-Reg $it.Approved $it.Name }
 }
 function Get-StartupSnap($it, [bool]$on) {
+    if ($it.Kind -eq 'task') {
+        return [pscustomobject]@{ Id = "startup:task:$($it.TaskFull)"; Title = $it.Name; Enable = $on; State = $(if ($it.On) { 'on' } else { 'off' })
+            Reg = @(); Svc = @(); Task = @([pscustomobject]@{ T = $it.TaskFull; Disabled = (-not $it.On) }); Appx = @(); File = @() }
+    }
     $reg = New-Object System.Collections.Generic.List[object]
     foreach ($pair in @(@($it.Path, $it.Name), @("$($it.Path)\OknoTuneDisabled", $it.Name), @($it.Approved, $it.Name))) {
         if ($it.Kind -eq 'file' -and $pair[0] -ne $it.Approved) { continue }

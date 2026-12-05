@@ -8,6 +8,7 @@
     foreach ($c in $Cats.Keys) { if (@($script:Items | Where-Object { $_.Cat -eq $c }).Count) { Add-NavItem $c $Cats[$c] $c } }
     Add-NavHeader 'ИНСТРУМЕНТЫ'
     Add-NavItem 'clean' 0xE74D 'Очистка'
+    Add-NavItem 'uninstall' 0xE71D 'Удаление программ'
     Add-NavItem 'startup' 0xE7E8 'Автозагрузка'
     Add-NavItem 'drivers' 0xE772 'Драйверы'
     Add-NavItem 'fixes' 0xE9D9 'Исправления'
@@ -26,7 +27,7 @@
 $script:Nav.Add_SelectionChanged({
     if ($script:NavBusy -or -not $script:Nav.SelectedItem) { return }
     $tag = $script:Nav.SelectedItem.Tag
-    if ($tag -in 'home', 'history', 'clean', 'startup', 'drivers', 'apps', 'fixes') { Show-View $tag }
+    if ($tag -in 'home', 'history', 'clean', 'uninstall', 'startup', 'drivers', 'apps', 'fixes') { Show-View $tag }
     else { $script:CurCat = $tag; Show-View 'list' }
 })
 $script:Search.Add_TextChanged({ $script:SearchHint.Visibility = $(if ($script:Search.Text) { 'Collapsed' } else { 'Visible' }); if ($script:Items) { Update-View } })
@@ -57,6 +58,32 @@ $script:BtnRescan.Add_Click({ Update-CleanSizes })
 $script:BtnCleanMgr.Add_Click({ Start-Process cleanmgr.exe })
 $script:BtnSuApply.Add_Click({ Confirm-Startup })
 $script:BtnSuRescan.Add_Click({ Invoke-Busy 'Проверяю автозагрузку…' { Build-Startup } })
+$script:SuSearch.Add_TextChanged({ $script:SuSearchHint.Visibility = $(if ($script:SuSearch.Text) { 'Collapsed' } else { 'Visible' }); Filter-Startup })
+$script:UnSearch.Add_TextChanged({ $script:UnSearchHint.Visibility = $(if ($script:UnSearch.Text) { 'Collapsed' } else { 'Visible' }); Filter-Uninstall })
+$script:BtnUnSort.Add_Click({
+    $script:UnSortBySize = -not $script:UnSortBySize
+    $script:BtnUnSort.Content = $(if ($script:UnSortBySize) { 'Сортировка: по размеру' } else { 'Сортировка: по имени' })
+    Render-UninstallList
+})
+$script:BtnUnRescan.Add_Click({ Invoke-Busy 'Читаю список программ…' { Build-Uninstall } })
+$script:BtnUpdate.Add_Click({
+    if (-not $script:PendingUpdateBytes) { return }
+    $latest = Join-Path $script:DataDir 'latest.ps1'
+    [IO.File]::WriteAllBytes($latest, $script:PendingUpdateBytes)
+    Start-Process powershell.exe -ArgumentList "-NoProfile -ExecutionPolicy Bypass -STA -File `"$latest`""
+    $script:Win.Close()
+})
+$script:Win.Add_PreviewKeyDown({
+    param($s, $e)
+    if ($e.Key -eq [Windows.Input.Key]::Escape -and $script:Overlay.Visibility -eq 'Visible' -and $script:OvProgress.Visibility -ne 'Visible') {
+        Hide-Overlay; $e.Handled = $true
+    } elseif ($e.Key -eq [Windows.Input.Key]::F -and ([Windows.Input.Keyboard]::Modifiers -band [Windows.Input.ModifierKeys]::Control)) {
+        if ($script:Overlay.Visibility -eq 'Visible' -and $script:PickState -and $script:PickState.Q) { [void]$script:PickState.Q.Focus(); $e.Handled = $true }
+        elseif ($script:CurView -eq 'list') { [void]$script:Search.Focus(); $e.Handled = $true }
+        elseif ($script:CurView -eq 'startup') { [void]$script:SuSearch.Focus(); $e.Handled = $true }
+        elseif ($script:CurView -eq 'uninstall') { [void]$script:UnSearch.Focus(); $e.Handled = $true }
+    }
+})
 $script:BtnHistClear.Add_Click({ Confirm-HistoryClear })
 $script:BtnDrvRescan.Add_Click({ Build-Drivers })
 $script:BtnDevMgr.Add_Click({ Start-Process devmgmt.msc })
@@ -77,17 +104,55 @@ function Show-Welcome {
     Add-OvButton 'Выйти' { $script:Win.Close() } $null
     Add-OvButton 'Понятно, начать' { Set-Content -Path $script:AcceptFile -Value (Get-Date -Format s) -Encoding UTF8; Hide-Overlay } $null 'Primary'
 }
+function Start-UpdateCheck {
+    if ($Snapshot -or $Selftest -or $script:BgJobs['updatecheck']) { return }
+    Start-Bg 'updatecheck' @() @{ CurVer = $script:Version } {
+        param($sync)
+        try {
+            [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor 3072
+            $wc = New-Object Net.WebClient
+            $wc.Headers['User-Agent'] = 'OknoTune'
+            $psBytes = $wc.DownloadData('https://github.com/equ1pt/OknoTune/releases/latest/download/OknoTune.ps1')
+            $text = [Text.Encoding]::UTF8.GetString($psBytes)
+            $m = [regex]::Match($text, "\`$script:Version = '([\d.]+)'")
+            if (-not $m.Success) { return $null }
+            $remVer = [version]$m.Groups[1].Value
+            if ($remVer -le [version]$CurVer) { return $null }
+            $shaText = $null
+            try { $shaText = $wc.DownloadString('https://github.com/equ1pt/OknoTune/releases/latest/download/OknoTune.ps1.sha256') } catch {}
+            if ($shaText) {
+                $hm = [regex]::Match($shaText, '([0-9a-fA-F]{64})')
+                if ($hm.Success) {
+                    $sha = [Security.Cryptography.SHA256]::Create()
+                    $actual = ($sha.ComputeHash($psBytes) | ForEach-Object { $_.ToString('x2') }) -join ''
+                    if ($actual -ine $hm.Groups[1].Value) { return $null }
+                }
+            }
+            @{ Ver = $remVer.ToString(); Bytes = $psBytes }
+        } catch { $null }
+    } $null {
+        param($s)
+        if (-not $s.Error -and $s.Result -and $s.Result.Count -and $s.Result[0]) {
+            $r = $s.Result[0]
+            $script:PendingUpdateBytes = $r.Bytes
+            $script:UpdateText.Text = "Доступна новая версия OknoTune $($r.Ver) (проверена по SHA-256). Нажмите «Обновить» для перезапуска."
+            $script:UpdateBanner.Visibility = 'Visible'
+        }
+    }
+}
 function Finish-Startup {
     # скан железа и каталога готов (или не удался) — строим интерфейс
     Initialize-Ui
     if (-not $Snapshot -and -not (Test-Path $script:AcceptFile)) { Show-Welcome }
+    Start-UpdateCheck
     if ($Snapshot) {
         # <вкладка>-busy — снимок посреди фонового скана, иначе ждём, пока он закончится
         switch ($View -replace '-busy$', '') {
-            'list'    { Select-Nav 'Все' }
-            'history' { Select-Nav 'history' }
-            'clean'   { Select-Nav 'clean' }
-            'startup' { Select-Nav 'startup' }
+            'list'      { Select-Nav 'Все' }
+            'history'   { Select-Nav 'history' }
+            'clean'     { Select-Nav 'clean' }
+            'uninstall' { Select-Nav 'uninstall' }
+            'startup'   { Select-Nav 'startup' }
             'drivers' { Select-Nav 'drivers' }
             'apps'    { Select-Nav 'apps' }
             'fixes'   { Select-Nav 'fixes' }

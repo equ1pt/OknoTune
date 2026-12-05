@@ -1,17 +1,14 @@
-// OknoTune.exe: runs the newer of two scripts, the one embedded at build time or the latest release from GitHub.
-// No internet or GitHub down: the embedded one runs. Built by build.ps1 with csc.exe from .NET Framework (C# 5).
+// OknoTune.exe: launches immediately using the newer of the embedded script or a cached update (%LocalAppData%\OknoTune\latest.ps1).
+// Background update checks with SHA-256 verification run inside the app window. Built by build.ps1 with csc.exe (C# 5).
 using System;
 using System.Diagnostics;
 using System.IO;
-using System.Net;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Windows.Forms;
 
 static class Launcher
 {
-    const string Url = "https://github.com/equ1pt/OknoTune/releases/latest/download/OknoTune.ps1";
-
     static Version VersionOf(byte[] script)
     {
         if (script == null) return null;
@@ -29,21 +26,12 @@ static class Launcher
         }
     }
 
-    static byte[] Download()
+    static byte[] CachedUpdate()
     {
         try
         {
-            ServicePointManager.SecurityProtocol |= (SecurityProtocolType)3072;   // TLS 1.2
-            HttpWebRequest req = (HttpWebRequest)WebRequest.Create(Url);
-            req.Timeout = 5000;
-            req.ReadWriteTimeout = 5000;
-            using (WebResponse resp = req.GetResponse())
-            using (Stream s = resp.GetResponseStream())
-            using (MemoryStream ms = new MemoryStream())
-            {
-                s.CopyTo(ms);
-                return ms.ToArray();
-            }
+            string p = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "OknoTune", "latest.ps1");
+            return File.Exists(p) ? File.ReadAllBytes(p) : null;
         }
         catch { return null; }
     }
@@ -55,9 +43,9 @@ static class Launcher
         {
             byte[] script = Embedded();
             Version local = VersionOf(script);
-            byte[] remote = Download();
-            Version remoteVer = VersionOf(remote);   // null for a captive-portal page or a cut-off file
-            if (remoteVer != null && (local == null || remoteVer > local)) script = remote;
+            byte[] cached = CachedUpdate();
+            Version cachedVer = VersionOf(cached);
+            if (cachedVer != null && (local == null || cachedVer > local)) script = cached;
 
             string dir = Path.Combine(Path.GetTempPath(), "OknoTune");
             Directory.CreateDirectory(dir);

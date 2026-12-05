@@ -12,8 +12,8 @@ $script:Questions = @(
        Items = 'inputpers', 'cloudsearch', 'crossclip', 'lockscreennotif', 'trackprogs', 'edgetel', 'chrometel', 'firefoxtel'
        Sets = @{ ai = 'no'; location = 'no'; insider = 'no'; bg = 'no'; sync = 'no'; msapps = 'no' } }
     @{ Section = 'Главное'; Id = 'games'; Text = 'Играете на этом компьютере?'; Default = 'no'; OnWhen = 'yes'; Revert = $false
-       Hint = 'Включим аппаратное планирование GPU и приоритет игр, отключим фоновую запись, ускорение мыши и залипание клавиш по 5×Shift.'
-       Items = 'gamedvr', 'hags', 'mmcss', 'mouse', 'sticky' }
+       Hint = 'Включим аппаратное планирование GPU, отключим фоновую запись, ускорение мыши и залипание клавиш по 5×Shift.'
+       Items = 'gamedvr', 'hags', 'mouse', 'sticky' }
     @{ Section = 'Главное'; Id = 'xbox'; Text = 'Играете в игры из Xbox, Game Pass или Microsoft Store?'; Default = 'yes'; OnWhen = 'no'; Revert = $true
        Hint = 'Если нет, отключим службы Xbox Live.'
        Items = 'xboxsvc' }

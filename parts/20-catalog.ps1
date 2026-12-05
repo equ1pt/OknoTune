@@ -26,14 +26,15 @@ $Tel = '\Microsoft\Windows\Application Experience\'
 
 # --- Приватность
 Add-Tweak @{ Id = 'telemetry'; Cat = 'Приватность'; Title = 'Телеметрия на минимум'; Short = 'Меньше данных уходит в Microsoft'
-    Desc = 'Минимальный уровень диагностических данных, отключены службы DiagTrack, WAP Push и сборщик диагностики. Обновления Windows работают как обычно.'
+    Desc = 'Уровень диагностических данных — минимально возможный для вашей редакции Windows (на Home/Pro — базовый), отключены службы DiagTrack, WAP Push и сборщик диагностики. Обновления Windows работают как обычно.'
     Reg = (RegV "$Pol\DataCollection" AllowTelemetry 0 $null), (RegV "$Pol\DataCollection" AllowCommercialDataPipeline 0 $null)
     Svc = (SvcV DiagTrack Disabled Automatic), (SvcV dmwappushservice Disabled Manual), (SvcV diagnosticshub.standardcollector.service Disabled Manual) }
 Add-Tweak @{ Id = 'adid'; Cat = 'Приватность'; Title = 'Рекламный идентификатор'; Short = 'Нет рекламной слежки между приложениями'
     Desc = 'Приложения не смогут связывать вас между собой по рекламному ID.'
     Reg = (RegV 'HKCU:\Software\Microsoft\Windows\CurrentVersion\AdvertisingInfo' Enabled 0 1) }
 Add-Tweak @{ Id = 'activity'; Cat = 'Приватность'; Title = 'История действий'; Short = 'Windows не ведёт историю ваших действий'
-    Desc = 'Windows не собирает и не отправляет историю запущенных приложений и открытых файлов.'
+    Desc = 'Windows не собирает и не отправляет историю запущенных приложений и открытых файлов (актуально для Windows 10).'
+    Avail = { [Environment]::OSVersion.Version.Build -lt 22000 }
     Reg = (RegV "$Pol\System" EnableActivityFeed 0 $null), (RegV "$Pol\System" PublishUserActivities 0 $null), (RegV "$Pol\System" UploadUserActivities 0 $null) }
 Add-Tweak @{ Id = 'wer'; Cat = 'Приватность'; Title = 'Отчёты об ошибках'; Short = 'Сбои программ не отправляются в Microsoft'
     Desc = 'Windows не отправляет в Microsoft отчёты о сбоях программ. Отключены служба и задача отчётов.'
@@ -74,9 +75,6 @@ Add-Tweak @{ Id = 'devtel'; Cat = 'Приватность'; Title = 'Телем�
           (RegV 'HKLM:\SOFTWARE\Policies\Microsoft\VisualStudio\Feedback' DisableScreenshotCapture 1 $null),
           (RegV 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager\Environment' DOTNET_CLI_TELEMETRY_OPTOUT '1' $null 'String'),
           (RegV 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager\Environment' POWERSHELL_TELEMETRY_OPTOUT '1' $null 'String') }
-Add-Tweak @{ Id = 'wifisense'; Cat = 'Приватность'; Title = 'Wi-Fi Sense'; Short = 'Без автоподключения к чужим точкам Wi-Fi'
-    Desc = 'Windows не подключается автоматически к открытым точкам доступа, о которых сообщили другие пользователи, и не отправляет сведения о них.'
-    Reg = (RegV 'HKLM:\SOFTWARE\Microsoft\PolicyManager\default\WiFi\AllowWiFiHotSpotReporting' value 0 1), (RegV 'HKLM:\SOFTWARE\Microsoft\PolicyManager\default\WiFi\AllowAutoConnectToWiFiSenseHotspots' value 0 1) }
 Add-Tweak @{ Id = 'httplang'; Cat = 'Приватность'; Title = 'Список языков для сайтов'; Short = 'Сайты не видят список ваших языков'
     Desc = 'Windows не сообщает сайтам список установленных языков, по которому вас проще отличить от других.'
     Reg = (RegV 'HKCU:\Control Panel\International\User Profile' HttpAcceptLanguageOptOut 1 $null) }
@@ -103,10 +101,9 @@ Add-Tweak @{ Id = 'trackprogs'; Cat = 'Приватность'; Title = 'Отс�
     Warn = 'В Пуске пропадёт список часто используемых приложений'
     Reg = (RegV $Adv Start_TrackProgs 0 1) }
 Add-Tweak @{ Id = 'ai'; Cat = 'Приватность'; Title = 'Copilot и Recall'; Impact = 'breaks'; Short = 'Без Copilot и снимков экрана Recall'
-    Desc = 'Отключает Copilot, его кнопку и службу ИИ-платформы, запрещает Recall, который периодически делает снимки экрана.'
+    Desc = 'Убирает кнопку Copilot и отключает службу ИИ-платформы, запрещает Recall, который периодически делает снимки экрана.'
     Warn = 'Copilot и ИИ-функции Windows перестанут работать'
-    Reg = (RegV 'HKCU:\Software\Policies\Microsoft\Windows\WindowsCopilot' TurnOffWindowsCopilot 1 $null), (RegV "$Pol\WindowsCopilot" TurnOffWindowsCopilot 1 $null),
-          (RegV "$Pol\WindowsAI" DisableAIDataAnalysis 1 $null), (RegV "$Pol\WindowsAI" AllowRecallEnablement 0 $null),
+    Reg = (RegV "$Pol\WindowsAI" DisableAIDataAnalysis 1 $null), (RegV "$Pol\WindowsAI" AllowRecallEnablement 0 $null),
           (RegV 'HKCU:\Software\Policies\Microsoft\Windows\WindowsAI' DisableAIDataAnalysis 1 $null), (RegV $Adv ShowCopilotButton 0 $null)
     Svc = (SvcV WSAIFabricSvc Disabled Manual) }
 Add-Tweak @{ Id = 'experiments'; Cat = 'Приватность'; Title = 'Эксперименты Microsoft'; Impact = 'minor'; Short = 'Microsoft не тестирует функции на вашем ПК'
@@ -184,24 +181,24 @@ Add-Tweak @{ Id = 'widgets'; Cat = 'Реклама'; Title = 'Виджеты и 
     Reg = (RegV 'HKLM:\SOFTWARE\Policies\Microsoft\Dsh' AllowNewsAndInterests 0 $null) }
 
 # --- Игры
-Add-Tweak @{ Id = 'gamedvr'; Cat = 'Игры'; Title = 'Фоновая запись Xbox Game Bar'; Impact = 'minor'; Reboot = $true; Short = 'Игры не записываются в фоне: выше FPS'
-    Desc = 'Game Bar не записывает игровой процесс в фоне и не тратит на это ресурсы. Сам Game Bar остаётся.'
+Add-Tweak @{ Id = 'gamedvr'; Cat = 'Игры'; Title = 'Фоновая запись Xbox Game Bar'; Impact = 'minor'; Reboot = $true; Short = 'Игры не записываются в фоне'
+    Desc = 'Game Bar не записывает игровой процесс в фоне. На большинстве систем разницы в FPS нет; экономия ресурсов заметна на слабых ПК и при включённой записи. Сам Game Bar остаётся.'
     Warn = 'Не будет функции «Записать последние 30 секунд»'
     Reg = (RegV 'HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\GameDVR' AppCaptureEnabled 0 1), (RegV 'HKCU:\System\GameConfigStore' GameDVR_Enabled 0 1) }
 Add-Tweak @{ Id = 'mouse'; Cat = 'Игры'; Title = 'Ускорение мыши'; Impact = 'minor'; Short = 'Точное прицеливание без ускорения'
-    Desc = 'Отключает «Повышенную точность указателя»: курсор движется ровно на столько, на сколько вы двигаете мышь. Сработает после повторного входа.'
+    Desc = 'Отключает «Повышенную точность указателя»: курсор движется ровно на столько, на сколько вы двигаете мышь. На большинство современных игр с Raw Input не влияет; меняет поведение в Windows и старых играх.'
     Warn = 'Курсор поначалу будет ощущаться иначе'
     Reg = (RegV 'HKCU:\Control Panel\Mouse' MouseSpeed '0' '1' 'String'), (RegV 'HKCU:\Control Panel\Mouse' MouseThreshold1 '0' '6' 'String'), (RegV 'HKCU:\Control Panel\Mouse' MouseThreshold2 '0' '10' 'String') }
-Add-Tweak @{ Id = 'hags'; Cat = 'Игры'; Title = 'Аппаратное планирование GPU (HAGS)'; Impact = 'minor'; Reboot = $true; Short = 'Ниже задержка, нужно для DLSS Frame Generation'
-    Desc = 'Видеокарта сама управляет своей памятью: ниже задержка ввода. Обязательно для DLSS Frame Generation.'
+Add-Tweak @{ Id = 'hags'; Cat = 'Игры'; Title = 'Аппаратное планирование GPU (HAGS)'; Impact = 'minor'; Reboot = $true; Short = 'Нужно для DLSS Frame Generation; в отдельных играх плавнее'
+    Desc = 'Видеокарта сама управляет своей памятью. Обязательно для DLSS Frame Generation; влияние на плавность зависит от конкретной игры.'
     Warn = 'На старых видеокартах и драйверах возможны подтормаживания'
     Reg = (RegV 'HKLM:\SYSTEM\CurrentControlSet\Control\GraphicsDrivers' HwSchMode 2 1) }
-Add-Tweak @{ Id = 'mmcss'; Cat = 'Игры'; Title = 'Приоритет игр и мультимедиа'; Impact = 'minor'; Short = 'Игры получают больше процессора и видеокарты'
-    Desc = 'Повышает приоритет игр в планировщике мультимедиа (CPU, GPU, диск), снимает ограничение скорости сети во время игр и музыки.'
-    Warn = 'Фоновые задачи получат чуть меньше ресурсов во время игры'
+Add-Tweak @{ Id = 'mmcss'; Cat = 'Игры'; Title = 'Приоритет мультимедиа (MMCSS)'; Impact = 'minor'; Auto = $false; Short = 'Приоритет для мультимедиа-программ (MMCSS)'
+    Desc = 'Настраивает профиль планировщика мультимедиа MMCSS и снимает сетевой троттлинг. Современные игры не регистрируются в MMCSS, эффект касается аудио- и видеопрограмм.'
+    Warn = 'Фоновые задачи получат чуть меньше ресурсов'
     Reg = (RegV $MM NetworkThrottlingIndex 4294967295 10), (RegV $MM SystemResponsiveness 10 20),
           (RegV "$MM\Tasks\Games" Priority 6 2), (RegV "$MM\Tasks\Games" 'Scheduling Category' 'High' 'Medium' 'String'), (RegV "$MM\Tasks\Games" 'SFIO Priority' 'High' 'Normal' 'String') }
-Add-Tweak @{ Id = 'powerplan'; Cat = 'Игры'; Title = 'Максимальная производительность'; Impact = 'minor'; Short = 'Процессор не сбрасывает частоты: меньше подтормаживаний'
+Add-Tweak @{ Id = 'powerplan'; Cat = 'Игры'; Title = 'Максимальная производительность'; Impact = 'minor'; Short = 'Стабильнее частоты CPU — чуть ровнее кадры'
     Desc = 'Включает план питания «Максимальная производительность» (если его нет, создаёт). Отмена возвращает прежний план.'
     Warn = 'Выше энергопотребление и нагрев'
     Check = { "$(powercfg /getactivescheme)" -match $FastPlanRx }
@@ -229,11 +226,16 @@ Add-Tweak @{ Id = 'xboxsvc'; Cat = 'Игры'; Title = 'Службы Xbox Live';
     Desc = 'Отключает службы входа в Xbox Live, сохранений и сети Xbox.'
     Warn = 'Игры из Xbox, Game Pass и Microsoft Store перестанут запускаться и сохраняться в облако'
     Svc = (SvcV XblAuthManager Disabled Manual), (SvcV XblGameSave Disabled Manual), (SvcV XboxNetApiSvc Disabled Manual) }
+Add-Tweak @{ Id = 'hvci'; Cat = 'Игры'; Title = 'Целостность памяти (изоляция ядра)'; Impact = 'breaks'; Auto = $false; Reboot = $true
+    Short = 'До 5–10% FPS в процессорозависимых играх'
+    Desc = 'Отключает проверку кода ядра через гипервизор (Memory Integrity). Прибавка заметна в процессорозависимых сценах, особенно на старых CPU без MBEC.'
+    Warn = 'Снижает защиту от атак на ядро. Не включайте без понимания риска'
+    Reg = (RegV 'HKLM:\SYSTEM\CurrentControlSet\Control\DeviceGuard\Scenarios\HypervisorEnforcedCodeIntegrity' Enabled 0 1) }
 
 # --- Система
 Add-Tweak @{ Id = 'hiber'; Cat = 'Система'; Title = 'Быстрый запуск и гибернация'; Impact = 'minor'; Reboot = $true; Short = 'Полное выключение и несколько ГБ места на диске'
     Desc = 'Выключение становится полным, это лечит часть странных глюков после «сна». Удаляет файл гибернации.'
-    Warn = 'Пропадёт режим гибернации, включение станет на 1–2 секунды дольше'
+    Warn = 'Пропадёт режим гибернации, холодное включение станет дольше (заметно на HDD и старом железе, на NVMe — почти нет)'
     Reg = (RegV 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager\Power' HiberbootEnabled 0 1)
     Check = { (Get-RegRaw 'HKLM:\SYSTEM\CurrentControlSet\Control\Power' 'HibernateEnabled').Value -eq '0' }
     On = { powercfg /h off | Out-Null }; Off = { powercfg /h on | Out-Null } }
@@ -244,8 +246,8 @@ Add-Tweak @{ Id = 'sysmain'; Cat = 'Система'; Title = 'SysMain (SuperFetc
 Add-Tweak @{ Id = 'startupdelay'; Cat = 'Система'; Title = 'Задержка автозагрузки'; Short = 'Программы из автозагрузки стартуют сразу'
     Desc = 'Windows больше не придерживает запуск программ из автозагрузки на несколько секунд после входа.'
     Reg = (RegV 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\Serialize' StartupDelayInMSec 0 $null), (RegV 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\Serialize' WaitForIdleState 0 $null) }
-Add-Tweak @{ Id = 'lastaccess'; Cat = 'Система'; Title = 'Метка последнего доступа NTFS'; Short = 'Меньше лишних записей на диск'
-    Desc = 'NTFS перестанет записывать время последнего открытия каждого файла.'
+Add-Tweak @{ Id = 'lastaccess'; Cat = 'Система'; Title = 'Метка последнего доступа NTFS'; Auto = $false; Short = 'Меньше лишних записей на диск'
+    Desc = 'На современных Windows обновление времени последнего доступа почти всегда уже отключено самой системой; твик фиксирует это явно. Заметной прибавки скорости не даёт.'
     Check = { (fsutil behavior query disablelastaccess) -match '=\s*[13]\b' }
     On = { fsutil behavior set disablelastaccess 1 | Out-Null }; Off = { fsutil behavior set disablelastaccess 2 | Out-Null } }
 Add-Tweak @{ Id = 'memcomp'; Cat = 'Система'; Title = 'Сжатие памяти'; Impact = 'minor'; Reboot = $true; Short = 'Процессор не тратится на сжатие ОЗУ'
@@ -298,9 +300,6 @@ Add-Tweak @{ Id = 'mixedreality'; Cat = 'Службы'; Title = 'Смешанн�
 Add-Tweak @{ Id = 'trkwks'; Cat = 'Службы'; Title = 'Отслеживание изменившихся связей'; Short = 'Минус ненужная служба'
     Desc = 'Служба чинит ярлыки на файлы, перемещённые по сети. Дома почти не нужна.'
     Svc = (SvcV TrkWks Disabled Automatic) }
-Add-Tweak @{ Id = 'stisvc'; Cat = 'Службы'; Title = 'Загрузка изображений (WIA)'; Short = 'Служба сканеров запускается только по требованию'
-    Desc = 'Переводит службу сканеров и камер в ручной запуск: она стартует, только когда нужна.'
-    Svc = (SvcV stisvc Manual Automatic) }
 Add-Tweak @{ Id = 'maps'; Cat = 'Службы'; Title = 'Диспетчер скачанных карт'; Short = 'Минус служба и задачи офлайн-карт'
     Desc = 'Нужна только встроенному приложению «Карты».'
     Svc = (SvcV MapsBroker Disabled Automatic)
@@ -359,6 +358,7 @@ Add-Tweak @{ Id = 'autorun'; Cat = 'Безопасность'; Title = 'Авто
     Reg = (RegV 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\Explorer' NoDriveTypeAutoRun 255 $null), (RegV 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\Explorer' NoAutorun 1 $null) }
 Add-Tweak @{ Id = 'ssl'; Cat = 'Безопасность'; Title = 'SSL 2.0 и 3.0'; Reboot = $true; Short = 'Запрет устаревших протоколов шифрования'
     Desc = 'Явно отключает SSL 2.0 и 3.0 для всех программ, которые используют шифрование Windows.'
+    Warn = 'Очень старые клиенты и устройства, требующие SSL 3.0, не подключатся'
     Reg = foreach ($v in 'SSL 2.0', 'SSL 3.0') { foreach ($s in 'Client', 'Server') { (RegV "$Sch\$v\$s" Enabled 0 $null), (RegV "$Sch\$v\$s" DisabledByDefault 1 $null) } } }
 Add-Tweak @{ Id = 'anon'; Cat = 'Безопасность'; Title = 'Анонимный доступ к ПК по сети'; Impact = 'minor'; Reboot = $true; Short = 'Без анонимного перечисления общих папок'
     Desc = 'Запрещает анонимным пользователям сети получать список общих папок и учётных записей.'
@@ -403,7 +403,7 @@ Add-Tweak @{ Id = 'ctxmenu'; Cat = 'Удобство'; Title = 'Классиче
     Check = { $k = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey("$CtxKey\InprocServer32"); if ($k) { $k.Close(); $true } else { $false } }
     On = { $k = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey("$CtxKey\InprocServer32"); $k.SetValue('', ''); $k.Close() }
     Off = { [Microsoft.Win32.Registry]::CurrentUser.DeleteSubKeyTree($CtxKey, $false) } }
-Add-Tweak @{ Id = 'menudelay'; Cat = 'Удобство'; Title = 'Быстрое открытие меню'; Short = 'Подменю открываются быстрее'
+Add-Tweak @{ Id = 'menudelay'; Cat = 'Удобство'; Title = 'Быстрое открытие меню'; Auto = $false; Short = 'Подменю открываются быстрее'
     Desc = 'Задержка перед открытием подменю уменьшается с 400 до 100 мс.'
     Reg = (RegV 'HKCU:\Control Panel\Desktop' MenuShowDelay '100' '400' 'String') }
 Add-Tweak @{ Id = 'animations'; Cat = 'Удобство'; Title = 'Анимации и прозрачность'; Auto = $false; Short = 'Окна открываются мгновенно'
@@ -438,7 +438,8 @@ $Apps = [ordered]@{
     'Microsoft.MixedReality.Portal' = 'Портал смешанной реальности'; 'Microsoft.Microsoft3DViewer' = '3D Viewer'; 'Microsoft.SkypeApp' = 'Skype'
 }
 foreach ($k in $Apps.Keys) {
-    Add-Tweak @{ Id = "app:$k"; Cat = 'Приложения'; Title = $Apps[$k]; Impact = 'remove'; Appx = $k; Short = 'Удалить для текущего пользователя'
+    $warn = $(if ($k -eq 'MicrosoftCorporationII.QuickAssist') { 'Инженеры техподдержки не смогут подключиться к вашему ПК' } else { $null })
+    Add-Tweak @{ Id = "app:$k"; Cat = 'Приложения'; Title = $Apps[$k]; Impact = 'remove'; Appx = $k; Short = 'Удалить для текущего пользователя'; Warn = $warn
         Desc = "Пакет $k. Удаляется только для вашей учётной записи. Вернуть можно через Microsoft Store." }
 }
 #endregion

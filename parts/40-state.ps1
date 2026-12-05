@@ -126,6 +126,7 @@ function Restore-Entry($e) {
             if ((Test-Path -LiteralPath $f.Path) -and -not (Test-Path -LiteralPath $f.Off)) { Move-Item -LiteralPath $f.Path -Destination $f.Off -Force -ErrorAction SilentlyContinue }
         } elseif ((Test-Path -LiteralPath $f.Off) -and -not (Test-Path -LiteralPath $f.Path)) { Move-Item -LiteralPath $f.Off -Destination $f.Path -Force -ErrorAction SilentlyContinue }
     }
+    foreach ($rf in @($e.RegFile)) { if ($rf -and (Test-Path -LiteralPath $rf)) { & reg.exe import $rf 2>&1 | Out-Null } }
     $it = $script:ItemsById[$e.Id]
     if (-not $it) { return }
     if ($it.Load -and $e.Extra) { & $it.Load $e.Extra }

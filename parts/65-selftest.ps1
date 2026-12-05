@@ -13,6 +13,8 @@
     }
     "== devclean"
     foreach ($d in Get-DevCleanCards) { '{0,-22} {1}' -f $d.Kind, $d.Title }
+    "== leftovers"
+    foreach ($d in Get-LeftoverCleanCards) { '{0,-22} {1}' -f $d.Kind, $d.Title }
     Initialize-Items
     $script:Items | ForEach-Object { '{0,-40} {1,-13} {2,-7} {3}' -f $_.Id, $_.Cat, $_.Impact, $_.State }
     "items: $($script:Items.Count) of $($script:AllItems.Count)"
