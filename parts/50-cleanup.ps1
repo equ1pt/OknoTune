@@ -23,7 +23,12 @@ function Get-CleanFiles($c) {
 }
 function Get-CleanSize($c) {
     if ($c.Size) { return (& $c.Size) }
-    [long](@(Get-CleanFiles $c) | Measure-Object Length -Sum).Sum
+    $cutFt = $(if ([int]$c.MinAge -gt 0) { (Get-Date).AddHours(-[int]$c.MinAge).ToFileTimeUtc() } else { [long]0 })
+    [long]$sum = 0
+    foreach ($p in @(& $c.Paths)) {
+        if ($p -and (Test-SafePath $p)) { $sum += [WT.FastFs]::GetDirSize($p, $cutFt) }
+    }
+    $sum
 }
 function Format-Size($b) {
     if ($null -eq $b) { return '—' }
@@ -57,21 +62,14 @@ function Remove-PathSafe([string]$Path, [switch]$Recycle, [string]$ExtraAllowed)
 function Invoke-Clean($c) {
     if ($c.Before) { & $c.Before }
     if ($c.Clean) { & $c.Clean; return }
-    $files = @(Get-CleanFiles $c)
-    foreach ($f in $files) {
-        Remove-Item -LiteralPath $f.FullName -Force -ErrorAction SilentlyContinue
-        if (Test-Path -LiteralPath $f.FullName) { cmd /c del /f /q "\\?\$($f.FullName)" 2>&1 | Out-Null }
-    }
-    # remove folders left empty, but never the listed folders themselves
+    $cutFt = $(if ([int]$c.MinAge -gt 0) { (Get-Date).AddHours(-[int]$c.MinAge).ToFileTimeUtc() } else { [long]0 })
+    # remove matched files, then empty subdirs bottom-up without deleting the listed root folders themselves
     foreach ($p in @(& $c.Paths)) {
-        if (-not $p -or -not (Test-SafePath $p) -or -not (Test-Path -LiteralPath $p -PathType Container)) { continue }
-        Get-ChildItem -LiteralPath $p -Recurse -Force -Directory -ErrorAction SilentlyContinue |
-            Where-Object { -not ($_.Attributes -band [IO.FileAttributes]::ReparsePoint) } | Sort-Object { $_.FullName.Length } -Descending |
-            Where-Object { -not (Get-ChildItem -LiteralPath $_.FullName -Force -ErrorAction SilentlyContinue) } |
-            ForEach-Object {
-                Remove-Item -LiteralPath $_.FullName -Force -ErrorAction SilentlyContinue
-                if (Test-Path -LiteralPath $_.FullName) { cmd /c rd /q "\\?\$($_.FullName)" 2>&1 | Out-Null }
-            }
+        if (-not $p -or -not (Test-SafePath $p)) { continue }
+        foreach ($f in [WT.FastFs]::GetFilesOlderThan($p, $cutFt)) {
+            try { [IO.File]::Delete($f) } catch { cmd /c del /f /q "\\?\$f" 2>&1 | Out-Null }
+        }
+        [WT.FastFs]::RemoveEmptySubdirs($p)
     }
 }
 $Lad = $env:LOCALAPPDATA
@@ -268,7 +266,7 @@ function Get-AppLeftoverFolders {
             if ($d.Name -match '^(Microsoft|MicrosoftWindows|windows\.|windows_ie|cr\.sb\.|ActiveSync|sandbox\.|oice_)') { continue }
             $pref = ($d.Name -split '_')[0]
             if ($appxPrefixes.Contains($pref)) { continue }
-            $sz = [long](@(Get-FilesSafe $d.FullName) | Measure-Object Length -Sum).Sum
+            $sz = [WT.FastFs]::GetDirSize($d.FullName, 0)
             [void]$out.Add(@{ Kind = 'msix'; Name = $d.Name; Path = $d.FullName; Root = 'Packages (MSIX)'; Size = $sz; LastWrite = $d.LastWriteTime.ToString('dd.MM.yyyy'); Checked = $true })
         }
     }
@@ -296,7 +294,7 @@ function Get-AppLeftoverFolders {
                 }
             }
             if ($matched) { continue }
-            $sz = [long](@(Get-FilesSafe $d.FullName) | Measure-Object Length -Sum).Sum
+            $sz = [WT.FastFs]::GetDirSize($d.FullName, 0)
             if ($sz -eq 0 -and $sr.Label -eq 'ProgramData') { continue }
             [void]$out.Add(@{ Kind = 'folder'; Name = $d.Name; Path = $d.FullName; Root = $sr.Label; Size = $sz; LastWrite = $d.LastWriteTime.ToString('dd.MM.yyyy'); Checked = $false })
         }
@@ -439,7 +437,7 @@ function Find-AppTailLeftovers($app) {
         if (-not $loc.StartsWith($winDir, [StringComparison]::OrdinalIgnoreCase) -and ($pfRoots -notcontains $loc)) {
             $item = Get-Item -LiteralPath $loc -Force -ErrorAction SilentlyContinue
             if ($item -and -not ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
-                $sz = [long](@(Get-FilesSafe $loc) | Measure-Object Length -Sum).Sum
+                $sz = [WT.FastFs]::GetDirSize($loc, 0)
                 [void]$seenDirs.Add($loc)
                 [void]$folders.Add(@{ Kind = 'installdir'; Name = (Split-Path $loc -Leaf); Path = $loc; Root = 'Папка установки'; Size = $sz; LastWrite = $item.LastWriteTime.ToString('dd.MM.yyyy'); Checked = $true; ExtraAllowed = $loc })
             }
@@ -464,7 +462,7 @@ function Find-AppTailLeftovers($app) {
                 if ($dn -eq $t -or ($dn.Length -ge 4 -and $t.Contains($dn)) -or ($t.Length -ge 4 -and $dn.Contains($t))) { $hit = $true; break }
             }
             if (-not $hit) { continue }
-            $sz = [long](@(Get-FilesSafe $d.FullName) | Measure-Object Length -Sum).Sum
+            $sz = [WT.FastFs]::GetDirSize($d.FullName, 0)
             [void]$folders.Add(@{ Kind = 'folder'; Name = $d.Name; Path = $d.FullName; Root = $sr.Label; Size = $sz; LastWrite = $d.LastWriteTime.ToString('dd.MM.yyyy'); Checked = $false })
         }
     }
@@ -520,7 +518,7 @@ function Get-HeavyUserFolders($sync) {
     $tot = [Math]::Max(1, $targets.Count); $idx = 0
     foreach ($t in $targets) {
         $idx++; if ($sync) { $sync.Value = 100 * $idx / $tot; $sync.Text = $t.Name }
-        $sz = [long](@(Get-FilesSafe $t.Path) | Measure-Object Length -Sum).Sum
+        $sz = [WT.FastFs]::GetDirSizeParallel($t.Path)
         if ($sz -ge 50MB) { [void]$out.Add(@{ Name = $t.Name; Path = $t.Path; Root = $t.Root; Size = $sz }) }
     }
     @($out.ToArray() | Sort-Object @{ Expression = { $_.Size }; Descending = $true } | Select-Object -First 15)

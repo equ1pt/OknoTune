@@ -1,10 +1,5 @@
 ﻿#region UI
 Add-Type -AssemblyName PresentationFramework, PresentationCore, WindowsBase
-Add-Type -Namespace WT -Name Native -MemberDefinition @'
-[DllImport("dwmapi.dll")] public static extern int DwmSetWindowAttribute(IntPtr h, int a, ref int v, int s);
-[DllImport("kernel32.dll")] public static extern IntPtr GetConsoleWindow();
-[DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int c);
-'@
 if (-not $Snapshot) { [void][WT.Native]::ShowWindow([WT.Native]::GetConsoleWindow(), 0) }
 
 $Xaml = @'
@@ -665,7 +660,16 @@ foreach ($n in 'Nav', 'SysInfo', 'BtnLog', 'HomeView', 'HomeCount', 'HomeBar', '
 $script:Styles = @{}
 foreach ($s in 'Toggle', 'Check', 'Btn', 'Primary', 'Warn', 'Link', 'Seg', 'Search') { $script:Styles[$s] = $script:Win.FindResource($s) }
 $bc = New-Object Windows.Media.BrushConverter
-function Brush([string]$hex) { $bc.ConvertFromString($hex) }
+$script:BrushCache = @{}
+function Brush([string]$hex) {
+    $b = $script:BrushCache[$hex]
+    if (-not $b) {
+        $b = $bc.ConvertFromString($hex)
+        if ($b -and $b.CanFreeze) { $b.Freeze() }
+        $script:BrushCache[$hex] = $b
+    }
+    $b
+}
 function New-Xaml([string]$x) { [Windows.Markup.XamlReader]::Parse($x) }
 # логотип как в боковой панели; та же отрисовка в build.ps1 даёт иконку OknoTune.exe и docs/logo.png
 function New-Logo([int]$size) {

@@ -1,7 +1,6 @@
 ﻿function Initialize-Ui {
     Invoke-HistoryPrune
     Initialize-Items
-    Build-List
     Add-NavItem 'home' 0xE80F 'Главная'
     Add-NavHeader 'НАСТРОЙКИ'
     Add-NavItem 'Все' 0xE71D 'Все настройки'
@@ -19,7 +18,7 @@
     $os = Get-CimInstance Win32_OperatingSystem
     $script:SysInfo.Text = "OknoTune $script:Version`n$($os.Caption)`nсборка $($os.BuildNumber)  ·  $env:USERNAME"
     $script:Loading.Visibility = 'Collapsed'
-    Reset-Toggles; Update-Pending
+    Update-Pending
     Select-Nav 'home'
     Write-Log "Настроек: $($script:Items.Count) · применено: $(@($script:Items | Where-Object { $_.State -eq 'on' }).Count)"
 }

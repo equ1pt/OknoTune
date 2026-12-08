@@ -6,7 +6,7 @@
 #>
 param([switch]$Selftest, [string]$Snapshot, [string]$View = 'home')
 
-$script:Version = '0.2.1'   # меняется при каждом релизе (тег vX.Y.Z)
+$script:Version = '0.2.2'   # меняется при каждом релизе (тег vX.Y.Z)
 $ErrorActionPreference = 'Continue'
 $IsAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
 if (-not $IsAdmin -and -not $Selftest -and -not $Snapshot) {
@@ -20,6 +20,331 @@ $script:LogFile = Join-Path $script:DataDir 'log.txt'
 $script:RebootFile = Join-Path $script:DataDir 'reboot-pending.txt'
 
 #region Registry / services / tasks helpers
+if (-not ('WT.FastFs' -as [type])) {
+    Add-Type -TypeDefinition @'
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Runtime.InteropServices;
+using System.Threading;
+using System.Threading.Tasks;
+
+namespace WT
+{
+    public static class Native
+    {
+        [DllImport("dwmapi.dll")] public static extern int DwmSetWindowAttribute(IntPtr h, int a, ref int v, int s);
+        [DllImport("kernel32.dll")] public static extern IntPtr GetConsoleWindow();
+        [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int c);
+    }
+
+    public static class Disp
+    {
+        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+        public struct DEVMODE
+        {
+            [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string dmDeviceName;
+            public short dmSpecVersion, dmDriverVersion, dmSize, dmDriverExtra;
+            public int dmFields, dmPositionX, dmPositionY, dmDisplayOrientation, dmDisplayFixedOutput;
+            public short dmColor, dmDuplex, dmYResolution, dmTTOption, dmCollate;
+            [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string dmFormName;
+            public short dmLogPixels;
+            public int dmBitsPerPel, dmPelsWidth, dmPelsHeight, dmDisplayFlags, dmDisplayFrequency;
+            public int dmICMMethod, dmICMIntent, dmMediaType, dmDitherType, dmReserved1, dmReserved2, dmPanningWidth, dmPanningHeight;
+        }
+
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+        public static extern bool EnumDisplaySettings(string lpszDeviceName, int iModeNum, ref DEVMODE lpDevMode);
+    }
+
+    public static class FastFs
+    {
+        private const uint INVALID_FILE_ATTRIBUTES = 0xFFFFFFFF;
+        private const uint FILE_ATTRIBUTE_DIRECTORY = 0x10;
+        private const uint FILE_ATTRIBUTE_REPARSE_POINT = 0x400;
+        private const int FindExInfoBasic = 1;
+        private const int FindExSearchNameMatch = 0;
+        private const int FIND_FIRST_EX_LARGE_FETCH = 2;
+        private static readonly IntPtr INVALID_HANDLE_VALUE = new IntPtr(-1);
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct WIN32_FILETIME
+        {
+            public uint dwLowDateTime;
+            public uint dwHighDateTime;
+        }
+
+        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+        private struct WIN32_FIND_DATAW
+        {
+            public uint dwFileAttributes;
+            public WIN32_FILETIME ftCreationTime;
+            public WIN32_FILETIME ftLastAccessTime;
+            public WIN32_FILETIME ftLastWriteTime;
+            public uint nFileSizeHigh;
+            public uint nFileSizeLow;
+            public uint dwReserved0;
+            public uint dwReserved1;
+            [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 260)]
+            public string cFileName;
+            [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 14)]
+            public string cAlternateFileName;
+        }
+
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        private static extern IntPtr FindFirstFileExW(string lpFileName, int fInfoLevelId, out WIN32_FIND_DATAW lpFindFileData, int fSearchOp, IntPtr lpSearchFilter, int dwAdditionalFlags);
+
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        private static extern bool FindNextFileW(IntPtr hFindFile, out WIN32_FIND_DATAW lpFindFileData);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern bool FindClose(IntPtr hFindFile);
+
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        private static extern uint GetFileAttributesW(string lpFileName);
+
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        private static extern bool RemoveDirectoryW(string lpPathName);
+
+        private static string NormalizeLongPath(string path)
+        {
+            if (string.IsNullOrEmpty(path)) return path;
+            if (path.StartsWith(@"\\?\")) return path;
+            string full = Path.GetFullPath(path);
+            if (full.StartsWith(@"\\?\")) return full;
+            if (full.StartsWith(@"\\")) return @"\\?\UNC\" + full.Substring(2);
+            return @"\\?\" + full;
+        }
+
+        private static string StripLongPrefix(string path)
+        {
+            if (path.StartsWith(@"\\?\UNC\")) return @"\\" + path.Substring(8);
+            if (path.StartsWith(@"\\?\")) return path.Substring(4);
+            return path;
+        }
+
+        private static string CombineLong(string dir, string name)
+        {
+            return dir.EndsWith("\\") ? dir + name : dir + "\\" + name;
+        }
+
+        private static long ToFileTimeUtc(WIN32_FILETIME ft)
+        {
+            return (((long)ft.dwHighDateTime) << 32) | ft.dwLowDateTime;
+        }
+
+        private static long ToFileSize(WIN32_FIND_DATAW fd)
+        {
+            return (((long)fd.nFileSizeHigh) << 32) | fd.nFileSizeLow;
+        }
+
+        private static long GetDirSizeLong(string longRoot, long cutoffFileTimeUtc)
+        {
+            long total = 0;
+            Stack<string> stack = new Stack<string>();
+            stack.Push(longRoot);
+            WIN32_FIND_DATAW fd;
+            while (stack.Count > 0)
+            {
+                string cur = stack.Pop();
+                IntPtr h = FindFirstFileExW(CombineLong(cur, "*"), FindExInfoBasic, out fd, FindExSearchNameMatch, IntPtr.Zero, FIND_FIRST_EX_LARGE_FETCH);
+                if (h == INVALID_HANDLE_VALUE) continue;
+                try
+                {
+                    do
+                    {
+                        string name = fd.cFileName;
+                        if (name == "." || name == "..") continue;
+                        if ((fd.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0) continue;
+                        if ((fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0)
+                        {
+                            stack.Push(CombineLong(cur, name));
+                        }
+                        else if (cutoffFileTimeUtc == 0 || ToFileTimeUtc(fd.ftLastWriteTime) < cutoffFileTimeUtc)
+                        {
+                            total += ToFileSize(fd);
+                        }
+                    }
+                    while (FindNextFileW(h, out fd));
+                }
+                finally
+                {
+                    FindClose(h);
+                }
+            }
+            return total;
+        }
+
+        public static long GetDirSize(string path, long cutoffFileTimeUtc)
+        {
+            if (string.IsNullOrEmpty(path)) return 0;
+            string longPath;
+            try { longPath = NormalizeLongPath(path); } catch { return 0; }
+            uint attrs = GetFileAttributesW(longPath);
+            if (attrs == INVALID_FILE_ATTRIBUTES || (attrs & FILE_ATTRIBUTE_REPARSE_POINT) != 0) return 0;
+            if ((attrs & FILE_ATTRIBUTE_DIRECTORY) == 0)
+            {
+                WIN32_FIND_DATAW fd;
+                IntPtr h = FindFirstFileExW(longPath, FindExInfoBasic, out fd, FindExSearchNameMatch, IntPtr.Zero, 0);
+                if (h == INVALID_HANDLE_VALUE) return 0;
+                FindClose(h);
+                if (cutoffFileTimeUtc == 0 || ToFileTimeUtc(fd.ftLastWriteTime) < cutoffFileTimeUtc)
+                    return ToFileSize(fd);
+                return 0;
+            }
+            return GetDirSizeLong(longPath, cutoffFileTimeUtc);
+        }
+
+        public static long GetDirSizeParallel(string path)
+        {
+            if (string.IsNullOrEmpty(path)) return 0;
+            string longPath;
+            try { longPath = NormalizeLongPath(path); } catch { return 0; }
+            uint attrs = GetFileAttributesW(longPath);
+            if (attrs == INVALID_FILE_ATTRIBUTES || (attrs & FILE_ATTRIBUTE_REPARSE_POINT) != 0) return 0;
+            if ((attrs & FILE_ATTRIBUTE_DIRECTORY) == 0) return GetDirSize(path, 0);
+
+            long total = 0;
+            List<string> subDirs = new List<string>();
+            WIN32_FIND_DATAW fd;
+            IntPtr h = FindFirstFileExW(CombineLong(longPath, "*"), FindExInfoBasic, out fd, FindExSearchNameMatch, IntPtr.Zero, FIND_FIRST_EX_LARGE_FETCH);
+            if (h == INVALID_HANDLE_VALUE) return 0;
+            try
+            {
+                do
+                {
+                    string name = fd.cFileName;
+                    if (name == "." || name == "..") continue;
+                    if ((fd.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0) continue;
+                    if ((fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0)
+                        subDirs.Add(CombineLong(longPath, name));
+                    else
+                        total += ToFileSize(fd);
+                }
+                while (FindNextFileW(h, out fd));
+            }
+            finally
+            {
+                FindClose(h);
+            }
+
+            if (subDirs.Count > 0)
+            {
+                ParallelOptions opts = new ParallelOptions();
+                opts.MaxDegreeOfParallelism = Math.Min(Environment.ProcessorCount, 4);
+                Parallel.ForEach(subDirs, opts, delegate(string d)
+                {
+                    Interlocked.Add(ref total, GetDirSizeLong(d, 0));
+                });
+            }
+            return total;
+        }
+
+        public static List<string> GetFilesOlderThan(string path, long cutoffFileTimeUtc)
+        {
+            List<string> result = new List<string>();
+            if (string.IsNullOrEmpty(path)) return result;
+            string longPath;
+            try { longPath = NormalizeLongPath(path); } catch { return result; }
+            uint attrs = GetFileAttributesW(longPath);
+            if (attrs == INVALID_FILE_ATTRIBUTES || (attrs & FILE_ATTRIBUTE_REPARSE_POINT) != 0) return result;
+            if ((attrs & FILE_ATTRIBUTE_DIRECTORY) == 0)
+            {
+                WIN32_FIND_DATAW fd;
+                IntPtr h = FindFirstFileExW(longPath, FindExInfoBasic, out fd, FindExSearchNameMatch, IntPtr.Zero, 0);
+                if (h != INVALID_HANDLE_VALUE)
+                {
+                    FindClose(h);
+                    if (cutoffFileTimeUtc == 0 || ToFileTimeUtc(fd.ftLastWriteTime) < cutoffFileTimeUtc)
+                        result.Add(StripLongPrefix(longPath));
+                }
+                return result;
+            }
+
+            Stack<string> stack = new Stack<string>();
+            stack.Push(longPath);
+            WIN32_FIND_DATAW entry;
+            while (stack.Count > 0)
+            {
+                string cur = stack.Pop();
+                IntPtr h = FindFirstFileExW(CombineLong(cur, "*"), FindExInfoBasic, out entry, FindExSearchNameMatch, IntPtr.Zero, FIND_FIRST_EX_LARGE_FETCH);
+                if (h == INVALID_HANDLE_VALUE) continue;
+                try
+                {
+                    do
+                    {
+                        string name = entry.cFileName;
+                        if (name == "." || name == "..") continue;
+                        if ((entry.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0) continue;
+                        string fullChild = CombineLong(cur, name);
+                        if ((entry.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0)
+                        {
+                            stack.Push(fullChild);
+                        }
+                        else if (cutoffFileTimeUtc == 0 || ToFileTimeUtc(entry.ftLastWriteTime) < cutoffFileTimeUtc)
+                        {
+                            result.Add(StripLongPrefix(fullChild));
+                        }
+                    }
+                    while (FindNextFileW(h, out entry));
+                }
+                finally
+                {
+                    FindClose(h);
+                }
+            }
+            return result;
+        }
+
+        public static void RemoveEmptySubdirs(string root)
+        {
+            if (string.IsNullOrEmpty(root)) return;
+            string longRoot;
+            try { longRoot = NormalizeLongPath(root); } catch { return; }
+            uint attrs = GetFileAttributesW(longRoot);
+            if (attrs == INVALID_FILE_ATTRIBUTES || (attrs & FILE_ATTRIBUTE_REPARSE_POINT) != 0 || (attrs & FILE_ATTRIBUTE_DIRECTORY) == 0) return;
+
+            List<string> subdirs = new List<string>();
+            Stack<string> stack = new Stack<string>();
+            stack.Push(longRoot);
+            WIN32_FIND_DATAW fd;
+            while (stack.Count > 0)
+            {
+                string cur = stack.Pop();
+                IntPtr h = FindFirstFileExW(CombineLong(cur, "*"), FindExInfoBasic, out fd, FindExSearchNameMatch, IntPtr.Zero, FIND_FIRST_EX_LARGE_FETCH);
+                if (h == INVALID_HANDLE_VALUE) continue;
+                try
+                {
+                    do
+                    {
+                        string name = fd.cFileName;
+                        if (name == "." || name == "..") continue;
+                        if ((fd.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0) continue;
+                        if ((fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0)
+                        {
+                            string sub = CombineLong(cur, name);
+                            subdirs.Add(sub);
+                            stack.Push(sub);
+                        }
+                    }
+                    while (FindNextFileW(h, out fd));
+                }
+                finally
+                {
+                    FindClose(h);
+                }
+            }
+
+            subdirs.Sort(delegate(string a, string b) { return b.Length.CompareTo(a.Length); });
+            for (int i = 0; i < subdirs.Count; i++)
+            {
+                RemoveDirectoryW(subdirs[i]);
+            }
+        }
+    }
+}
+'@
+}
 function Open-Key([string]$p, [bool]$create) {
     $hive, $sub = $p -split ':\\', 2
     $root = if ($hive -eq 'HKLM') { [Microsoft.Win32.Registry]::LocalMachine } else { [Microsoft.Win32.Registry]::CurrentUser }
@@ -1067,7 +1392,12 @@ function Get-CleanFiles($c) {
 }
 function Get-CleanSize($c) {
     if ($c.Size) { return (& $c.Size) }
-    [long](@(Get-CleanFiles $c) | Measure-Object Length -Sum).Sum
+    $cutFt = $(if ([int]$c.MinAge -gt 0) { (Get-Date).AddHours(-[int]$c.MinAge).ToFileTimeUtc() } else { [long]0 })
+    [long]$sum = 0
+    foreach ($p in @(& $c.Paths)) {
+        if ($p -and (Test-SafePath $p)) { $sum += [WT.FastFs]::GetDirSize($p, $cutFt) }
+    }
+    $sum
 }
 function Format-Size($b) {
     if ($null -eq $b) { return '—' }
@@ -1101,21 +1431,14 @@ function Remove-PathSafe([string]$Path, [switch]$Recycle, [string]$ExtraAllowed)
 function Invoke-Clean($c) {
     if ($c.Before) { & $c.Before }
     if ($c.Clean) { & $c.Clean; return }
-    $files = @(Get-CleanFiles $c)
-    foreach ($f in $files) {
-        Remove-Item -LiteralPath $f.FullName -Force -ErrorAction SilentlyContinue
-        if (Test-Path -LiteralPath $f.FullName) { cmd /c del /f /q "\\?\$($f.FullName)" 2>&1 | Out-Null }
-    }
-    # remove folders left empty, but never the listed folders themselves
+    $cutFt = $(if ([int]$c.MinAge -gt 0) { (Get-Date).AddHours(-[int]$c.MinAge).ToFileTimeUtc() } else { [long]0 })
+    # remove matched files, then empty subdirs bottom-up without deleting the listed root folders themselves
     foreach ($p in @(& $c.Paths)) {
-        if (-not $p -or -not (Test-SafePath $p) -or -not (Test-Path -LiteralPath $p -PathType Container)) { continue }
-        Get-ChildItem -LiteralPath $p -Recurse -Force -Directory -ErrorAction SilentlyContinue |
-            Where-Object { -not ($_.Attributes -band [IO.FileAttributes]::ReparsePoint) } | Sort-Object { $_.FullName.Length } -Descending |
-            Where-Object { -not (Get-ChildItem -LiteralPath $_.FullName -Force -ErrorAction SilentlyContinue) } |
-            ForEach-Object {
-                Remove-Item -LiteralPath $_.FullName -Force -ErrorAction SilentlyContinue
-                if (Test-Path -LiteralPath $_.FullName) { cmd /c rd /q "\\?\$($_.FullName)" 2>&1 | Out-Null }
-            }
+        if (-not $p -or -not (Test-SafePath $p)) { continue }
+        foreach ($f in [WT.FastFs]::GetFilesOlderThan($p, $cutFt)) {
+            try { [IO.File]::Delete($f) } catch { cmd /c del /f /q "\\?\$f" 2>&1 | Out-Null }
+        }
+        [WT.FastFs]::RemoveEmptySubdirs($p)
     }
 }
 $Lad = $env:LOCALAPPDATA
@@ -1312,7 +1635,7 @@ function Get-AppLeftoverFolders {
             if ($d.Name -match '^(Microsoft|MicrosoftWindows|windows\.|windows_ie|cr\.sb\.|ActiveSync|sandbox\.|oice_)') { continue }
             $pref = ($d.Name -split '_')[0]
             if ($appxPrefixes.Contains($pref)) { continue }
-            $sz = [long](@(Get-FilesSafe $d.FullName) | Measure-Object Length -Sum).Sum
+            $sz = [WT.FastFs]::GetDirSize($d.FullName, 0)
             [void]$out.Add(@{ Kind = 'msix'; Name = $d.Name; Path = $d.FullName; Root = 'Packages (MSIX)'; Size = $sz; LastWrite = $d.LastWriteTime.ToString('dd.MM.yyyy'); Checked = $true })
         }
     }
@@ -1340,7 +1663,7 @@ function Get-AppLeftoverFolders {
                 }
             }
             if ($matched) { continue }
-            $sz = [long](@(Get-FilesSafe $d.FullName) | Measure-Object Length -Sum).Sum
+            $sz = [WT.FastFs]::GetDirSize($d.FullName, 0)
             if ($sz -eq 0 -and $sr.Label -eq 'ProgramData') { continue }
             [void]$out.Add(@{ Kind = 'folder'; Name = $d.Name; Path = $d.FullName; Root = $sr.Label; Size = $sz; LastWrite = $d.LastWriteTime.ToString('dd.MM.yyyy'); Checked = $false })
         }
@@ -1483,7 +1806,7 @@ function Find-AppTailLeftovers($app) {
         if (-not $loc.StartsWith($winDir, [StringComparison]::OrdinalIgnoreCase) -and ($pfRoots -notcontains $loc)) {
             $item = Get-Item -LiteralPath $loc -Force -ErrorAction SilentlyContinue
             if ($item -and -not ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
-                $sz = [long](@(Get-FilesSafe $loc) | Measure-Object Length -Sum).Sum
+                $sz = [WT.FastFs]::GetDirSize($loc, 0)
                 [void]$seenDirs.Add($loc)
                 [void]$folders.Add(@{ Kind = 'installdir'; Name = (Split-Path $loc -Leaf); Path = $loc; Root = 'Папка установки'; Size = $sz; LastWrite = $item.LastWriteTime.ToString('dd.MM.yyyy'); Checked = $true; ExtraAllowed = $loc })
             }
@@ -1508,7 +1831,7 @@ function Find-AppTailLeftovers($app) {
                 if ($dn -eq $t -or ($dn.Length -ge 4 -and $t.Contains($dn)) -or ($t.Length -ge 4 -and $dn.Contains($t))) { $hit = $true; break }
             }
             if (-not $hit) { continue }
-            $sz = [long](@(Get-FilesSafe $d.FullName) | Measure-Object Length -Sum).Sum
+            $sz = [WT.FastFs]::GetDirSize($d.FullName, 0)
             [void]$folders.Add(@{ Kind = 'folder'; Name = $d.Name; Path = $d.FullName; Root = $sr.Label; Size = $sz; LastWrite = $d.LastWriteTime.ToString('dd.MM.yyyy'); Checked = $false })
         }
     }
@@ -1564,7 +1887,7 @@ function Get-HeavyUserFolders($sync) {
     $tot = [Math]::Max(1, $targets.Count); $idx = 0
     foreach ($t in $targets) {
         $idx++; if ($sync) { $sync.Value = 100 * $idx / $tot; $sync.Text = $t.Name }
-        $sz = [long](@(Get-FilesSafe $t.Path) | Measure-Object Length -Sum).Sum
+        $sz = [WT.FastFs]::GetDirSizeParallel($t.Path)
         if ($sz -ge 50MB) { [void]$out.Add(@{ Name = $t.Name; Path = $t.Path; Root = $t.Root; Size = $sz }) }
     }
     @($out.ToArray() | Sort-Object @{ Expression = { $_.Size }; Descending = $true } | Select-Object -First 15)
@@ -1749,11 +2072,6 @@ if ($Selftest) {
 
 #region UI
 Add-Type -AssemblyName PresentationFramework, PresentationCore, WindowsBase
-Add-Type -Namespace WT -Name Native -MemberDefinition @'
-[DllImport("dwmapi.dll")] public static extern int DwmSetWindowAttribute(IntPtr h, int a, ref int v, int s);
-[DllImport("kernel32.dll")] public static extern IntPtr GetConsoleWindow();
-[DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int c);
-'@
 if (-not $Snapshot) { [void][WT.Native]::ShowWindow([WT.Native]::GetConsoleWindow(), 0) }
 
 $Xaml = @'
@@ -2414,7 +2732,16 @@ foreach ($n in 'Nav', 'SysInfo', 'BtnLog', 'HomeView', 'HomeCount', 'HomeBar', '
 $script:Styles = @{}
 foreach ($s in 'Toggle', 'Check', 'Btn', 'Primary', 'Warn', 'Link', 'Seg', 'Search') { $script:Styles[$s] = $script:Win.FindResource($s) }
 $bc = New-Object Windows.Media.BrushConverter
-function Brush([string]$hex) { $bc.ConvertFromString($hex) }
+$script:BrushCache = @{}
+function Brush([string]$hex) {
+    $b = $script:BrushCache[$hex]
+    if (-not $b) {
+        $b = $bc.ConvertFromString($hex)
+        if ($b -and $b.CanFreeze) { $b.Freeze() }
+        $script:BrushCache[$hex] = $b
+    }
+    $b
+}
 function New-Xaml([string]$x) { [Windows.Markup.XamlReader]::Parse($x) }
 # логотип как в боковой панели; та же отрисовка в build.ps1 даёт иконку OknoTune.exe и docs/logo.png
 function New-Logo([int]$size) {
@@ -2562,7 +2889,15 @@ function Add-OvButton([string]$text, [scriptblock]$action, $param, [string]$styl
 #endregion
 
 #region Cards and list
+$script:ListBuilt = $false
+function Ensure-ListBuilt {
+    if ($script:ListBuilt) { return }
+    Build-List
+    $script:ListBuilt = $true
+    Reset-Toggles
+}
 function Update-Card($it) {
+    if (-not $it.Card) { return }
     $pending = Test-Pending $it
     if ($it.Appx -and $it.State -eq 'on') { $it.Toggle.IsEnabled = $false }
     $txt = switch ($it.State) { 'on' { if ($it.Appx) { 'Удалено' } else { 'Применено' } } 'partial' { 'Применено частично' } default { if ($it.Appx) { 'Установлено' } else { 'Не применено' } } }
@@ -2573,6 +2908,12 @@ function Update-Card($it) {
     $it.Card.BorderBrush = Brush $(if ($pending) { '#4F8CFF' } else { '#232831' })
 }
 function Update-Pending {
+    if (-not $script:ListBuilt) {
+        foreach ($c in $script:NavItems.Keys) { $script:NavItems[$c].Badge.Visibility = 'Collapsed' }
+        $script:BtnApply.IsEnabled = $false
+        $script:BtnApply.Content = 'Проверить и применить'
+        return
+    }
     $total = 0; $byCat = @{}
     foreach ($it in $script:Items) {
         Update-Card $it
@@ -2609,9 +2950,14 @@ function Update-View {
 }
 function Reset-Toggles { foreach ($it in $script:Items) { if ($it.Toggle) { $it.Toggle.IsChecked = ($it.State -eq 'on') } } }
 function Build-List {
+    $byCat = @{}
+    foreach ($it in $script:Items) {
+        if (-not $byCat.ContainsKey($it.Cat)) { $byCat[$it.Cat] = New-Object System.Collections.Generic.List[object] }
+        $byCat[$it.Cat].Add($it)
+    }
     foreach ($cat in $Cats.Keys) {
-        $inCat = @($script:Items | Where-Object { $_.Cat -eq $cat })
-        if (-not $inCat.Count) { continue }
+        $inCat = $byCat[$cat]
+        if (-not $inCat -or -not $inCat.Count) { continue }
         $h = New-Xaml $HeaderXaml
         $h.FindName('L').Text = $cat.ToUpper()
         $all = $h.FindName('All'); $all.Style = $script:Styles.Link; $all.Tag = $cat
@@ -2684,7 +3030,7 @@ function Show-View([string]$v) {
     if ($key -ne $script:LastShown) { $script:LastShown = $key; Start-FadeIn $views[$v] }
     $script:Footer.Visibility = $(if ($v -eq 'list') { 'Visible' } else { 'Collapsed' })
     switch ($v) {
-        'home' { Update-Home } 'history' { Build-History } 'list' { Update-Pending; Update-View }
+        'home' { Update-Home } 'history' { Build-History } 'list' { Ensure-ListBuilt; Update-Pending; Update-View }
         'clean' { if (-not $script:CleanBuilt) { Build-Clean } }
         'uninstall' { if (-not $script:UnBuilt) { Invoke-Busy 'Читаю список программ…' { Build-Uninstall } } }
         'startup' { if (-not $script:StartupBuilt) { Invoke-Busy 'Проверяю автозагрузку…' { Build-Startup } } }
@@ -2705,24 +3051,6 @@ function Invoke-Busy([string]$text, [scriptblock]$work) {
 function Get-HomeBottlenecks {
     $issues = New-Object System.Collections.ArrayList
     try {
-        if (-not ('WT.Disp' -as [type])) {
-            Add-Type -Namespace WT -Name Disp -MemberDefinition @'
-using System.Runtime.InteropServices;
-[StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
-public struct DEVMODE {
-    [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string dmDeviceName;
-    public short dmSpecVersion, dmDriverVersion, dmSize, dmDriverExtra;
-    public int dmFields, dmPositionX, dmPositionY, dmDisplayOrientation, dmDisplayFixedOutput;
-    public short dmColor, dmDuplex, dmYResolution, dmTTOption, dmCollate;
-    [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string dmFormName;
-    public short dmLogPixels;
-    public int dmBitsPerPel, dmPelsWidth, dmPelsHeight, dmDisplayFlags, dmDisplayFrequency;
-    public int dmICMMethod, dmICMIntent, dmMediaType, dmDitherType, dmReserved1, dmReserved2, dmPanningWidth, dmPanningHeight;
-}
-[DllImport("user32.dll", CharSet = CharSet.Unicode)]
-public static extern bool EnumDisplaySettings(string lpszDeviceName, int iModeNum, ref DEVMODE lpDevMode);
-'@ -ErrorAction Stop
-        }
         $dm = New-Object WT.Disp+DEVMODE
         $dm.dmSize = [int16][Runtime.InteropServices.Marshal]::SizeOf($dm)
         if ([WT.Disp]::EnumDisplaySettings($null, -1, [ref]$dm)) {
@@ -2860,6 +3188,7 @@ function Update-Home {
     Update-RebootUi
 }
 function Invoke-Preset([string]$kind) {
+    Ensure-ListBuilt
     Reset-Toggles
     $extra = switch ($kind) {
         'game'    { @('gamedvr', 'hags', 'mouse', 'sticky', 'powerplan', 'hiber', 'powerthrottle', 'usbsuspend', 'windowedopt', 'pcieaspm') }
@@ -2877,6 +3206,7 @@ function Invoke-Preset([string]$kind) {
     Show-Review
 }
 function Invoke-ResetToWindows {
+    Ensure-ListBuilt
     $cnt = 0
     foreach ($it in $script:Items) {
         if ($it.Appx -or -not $it.Toggle) { continue }
@@ -2936,6 +3266,7 @@ function Start-Wizard {
     Show-View 'wizard'
 }
 function Complete-Wizard {
+    Ensure-ListBuilt
     $want = Get-PlanWant $script:Answers
     foreach ($it in $script:Items) {
         if (-not $it.Toggle.IsEnabled) { continue }
@@ -3154,6 +3485,7 @@ function Export-Profile {
     $dlg = New-Object Microsoft.Win32.SaveFileDialog
     $dlg.Filter = 'Профиль OknoTune (*.json)|*.json'; $dlg.FileName = 'oknotune-profile.json'
     if (-not $dlg.ShowDialog($script:Win)) { return }
+    Ensure-ListBuilt
     $sel = [ordered]@{}
     foreach ($it in $script:Items) { if ($it.Toggle) { $sel[$it.Id] = [bool]$it.Toggle.IsChecked } }
     ConvertTo-Json -InputObject ([ordered]@{ App = 'OknoTune'; Version = 1; Items = $sel }) -Depth 4 | Set-Content -Path $dlg.FileName -Encoding UTF8
@@ -3165,6 +3497,7 @@ function Import-Profile {
     if (-not $dlg.ShowDialog($script:Win)) { return }
     try { $p = ConvertFrom-Json (Get-Content -Path $dlg.FileName -Raw -Encoding UTF8) } catch { $p = $null }
     if (-not $p -or $p.App -ne 'OknoTune' -or -not $p.Items) { [void][Windows.MessageBox]::Show($script:Win, 'Это не файл профиля OknoTune.', 'OknoTune'); return }
+    Ensure-ListBuilt
     $n = 0
     foreach ($pr in $p.Items.PSObject.Properties) {
         $it = $script:ItemsById[$pr.Name]
@@ -3463,7 +3796,7 @@ function Show-PickOverlay($cfg) {
     $list = New-Object Windows.Controls.StackPanel
     [void]$script:OvBody.Children.Add($list)
 
-    $rows = @()
+    $rows = New-Object System.Collections.Generic.List[object]
     foreach ($it in $cfg.Items) {
         $row = New-Xaml $PickRowXaml
         $cb = $row.FindName('C'); $cb.Style = $script:Styles.Check; $cb.IsChecked = [bool]$it.Checked
@@ -3508,7 +3841,7 @@ function Show-PickOverlay($cfg) {
             Update-PickRow $e.Row ([bool]$e.Cb.IsChecked); Update-PickSummary
         })
         [void]$list.Children.Add($row)
-        $rows += $entry
+        $rows.Add($entry)
     }
 
     $summary = New-Object Windows.Controls.TextBlock
@@ -3524,7 +3857,7 @@ function Show-PickOverlay($cfg) {
     } $null 'Primary'
     $confirmBtn = $script:OvButtons.Children[$script:OvButtons.Children.Count - 1]
 
-    $script:PickState = @{ Rows = $rows; ShowSize = [bool]$cfg.ShowSize; Summary = $summary; ConfirmBtn = $confirmBtn; OnConfirm = $cfg.OnConfirm; Qh = $qh; Q = $q }
+    $script:PickState = @{ Rows = $rows.ToArray(); ShowSize = [bool]$cfg.ShowSize; Summary = $summary; ConfirmBtn = $confirmBtn; OnConfirm = $cfg.OnConfirm; Qh = $qh; Q = $q }
     $q.Add_TextChanged({
         $p = $script:PickState; $f = $p.Q.Text.Trim().ToLowerInvariant()
         $p.Qh.Visibility = $(if ($p.Q.Text) { 'Collapsed' } else { 'Visible' })
@@ -3946,6 +4279,7 @@ function Render-UninstallList {
     $src = @(Get-ActiveUninstallList)
     $ordered = $(if ($script:UnSortBySize -and -not $script:UnShowStore) { @($src | Sort-Object @{ Expression = { $_.SizeBytes }; Descending = $true }, Name) } else { @($src | Sort-Object Name) })
     foreach ($it in $ordered) {
+        if ($it.Card) { [void]$script:UnList.Children.Add($it.Card); continue }
         $card = New-Xaml $UnCardXaml
         $card.FindName('T').Text = $it.Name
         if ($it.Version) { $card.FindName('VerT').Text = $it.Version; $card.FindName('Ver').Visibility = 'Visible' }
@@ -4589,7 +4923,6 @@ function Build-Fixes {
 function Initialize-Ui {
     Invoke-HistoryPrune
     Initialize-Items
-    Build-List
     Add-NavItem 'home' 0xE80F 'Главная'
     Add-NavHeader 'НАСТРОЙКИ'
     Add-NavItem 'Все' 0xE71D 'Все настройки'
@@ -4607,7 +4940,7 @@ function Initialize-Ui {
     $os = Get-CimInstance Win32_OperatingSystem
     $script:SysInfo.Text = "OknoTune $script:Version`n$($os.Caption)`nсборка $($os.BuildNumber)  ·  $env:USERNAME"
     $script:Loading.Visibility = 'Collapsed'
-    Reset-Toggles; Update-Pending
+    Update-Pending
     Select-Nav 'home'
     Write-Log "Настроек: $($script:Items.Count) · применено: $(@($script:Items | Where-Object { $_.State -eq 'on' }).Count)"
 }

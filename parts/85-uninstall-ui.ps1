@@ -39,6 +39,7 @@ function Render-UninstallList {
     $src = @(Get-ActiveUninstallList)
     $ordered = $(if ($script:UnSortBySize -and -not $script:UnShowStore) { @($src | Sort-Object @{ Expression = { $_.SizeBytes }; Descending = $true }, Name) } else { @($src | Sort-Object Name) })
     foreach ($it in $ordered) {
+        if ($it.Card) { [void]$script:UnList.Children.Add($it.Card); continue }
         $card = New-Xaml $UnCardXaml
         $card.FindName('T').Text = $it.Name
         if ($it.Version) { $card.FindName('VerT').Text = $it.Version; $card.FindName('Ver').Visibility = 'Visible' }

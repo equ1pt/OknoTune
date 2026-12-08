@@ -1,5 +1,13 @@
 ﻿#region Cards and list
+$script:ListBuilt = $false
+function Ensure-ListBuilt {
+    if ($script:ListBuilt) { return }
+    Build-List
+    $script:ListBuilt = $true
+    Reset-Toggles
+}
 function Update-Card($it) {
+    if (-not $it.Card) { return }
     $pending = Test-Pending $it
     if ($it.Appx -and $it.State -eq 'on') { $it.Toggle.IsEnabled = $false }
     $txt = switch ($it.State) { 'on' { if ($it.Appx) { 'Удалено' } else { 'Применено' } } 'partial' { 'Применено частично' } default { if ($it.Appx) { 'Установлено' } else { 'Не применено' } } }
@@ -10,6 +18,12 @@ function Update-Card($it) {
     $it.Card.BorderBrush = Brush $(if ($pending) { '#4F8CFF' } else { '#232831' })
 }
 function Update-Pending {
+    if (-not $script:ListBuilt) {
+        foreach ($c in $script:NavItems.Keys) { $script:NavItems[$c].Badge.Visibility = 'Collapsed' }
+        $script:BtnApply.IsEnabled = $false
+        $script:BtnApply.Content = 'Проверить и применить'
+        return
+    }
     $total = 0; $byCat = @{}
     foreach ($it in $script:Items) {
         Update-Card $it
@@ -46,9 +60,14 @@ function Update-View {
 }
 function Reset-Toggles { foreach ($it in $script:Items) { if ($it.Toggle) { $it.Toggle.IsChecked = ($it.State -eq 'on') } } }
 function Build-List {
+    $byCat = @{}
+    foreach ($it in $script:Items) {
+        if (-not $byCat.ContainsKey($it.Cat)) { $byCat[$it.Cat] = New-Object System.Collections.Generic.List[object] }
+        $byCat[$it.Cat].Add($it)
+    }
     foreach ($cat in $Cats.Keys) {
-        $inCat = @($script:Items | Where-Object { $_.Cat -eq $cat })
-        if (-not $inCat.Count) { continue }
+        $inCat = $byCat[$cat]
+        if (-not $inCat -or -not $inCat.Count) { continue }
         $h = New-Xaml $HeaderXaml
         $h.FindName('L').Text = $cat.ToUpper()
         $all = $h.FindName('All'); $all.Style = $script:Styles.Link; $all.Tag = $cat
@@ -121,7 +140,7 @@ function Show-View([string]$v) {
     if ($key -ne $script:LastShown) { $script:LastShown = $key; Start-FadeIn $views[$v] }
     $script:Footer.Visibility = $(if ($v -eq 'list') { 'Visible' } else { 'Collapsed' })
     switch ($v) {
-        'home' { Update-Home } 'history' { Build-History } 'list' { Update-Pending; Update-View }
+        'home' { Update-Home } 'history' { Build-History } 'list' { Ensure-ListBuilt; Update-Pending; Update-View }
         'clean' { if (-not $script:CleanBuilt) { Build-Clean } }
         'uninstall' { if (-not $script:UnBuilt) { Invoke-Busy 'Читаю список программ…' { Build-Uninstall } } }
         'startup' { if (-not $script:StartupBuilt) { Invoke-Busy 'Проверяю автозагрузку…' { Build-Startup } } }
@@ -142,24 +161,6 @@ function Invoke-Busy([string]$text, [scriptblock]$work) {
 function Get-HomeBottlenecks {
     $issues = New-Object System.Collections.ArrayList
     try {
-        if (-not ('WT.Disp' -as [type])) {
-            Add-Type -Namespace WT -Name Disp -MemberDefinition @'
-using System.Runtime.InteropServices;
-[StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
-public struct DEVMODE {
-    [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string dmDeviceName;
-    public short dmSpecVersion, dmDriverVersion, dmSize, dmDriverExtra;
-    public int dmFields, dmPositionX, dmPositionY, dmDisplayOrientation, dmDisplayFixedOutput;
-    public short dmColor, dmDuplex, dmYResolution, dmTTOption, dmCollate;
-    [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string dmFormName;
-    public short dmLogPixels;
-    public int dmBitsPerPel, dmPelsWidth, dmPelsHeight, dmDisplayFlags, dmDisplayFrequency;
-    public int dmICMMethod, dmICMIntent, dmMediaType, dmDitherType, dmReserved1, dmReserved2, dmPanningWidth, dmPanningHeight;
-}
-[DllImport("user32.dll", CharSet = CharSet.Unicode)]
-public static extern bool EnumDisplaySettings(string lpszDeviceName, int iModeNum, ref DEVMODE lpDevMode);
-'@ -ErrorAction Stop
-        }
         $dm = New-Object WT.Disp+DEVMODE
         $dm.dmSize = [int16][Runtime.InteropServices.Marshal]::SizeOf($dm)
         if ([WT.Disp]::EnumDisplaySettings($null, -1, [ref]$dm)) {
@@ -297,6 +298,7 @@ function Update-Home {
     Update-RebootUi
 }
 function Invoke-Preset([string]$kind) {
+    Ensure-ListBuilt
     Reset-Toggles
     $extra = switch ($kind) {
         'game'    { @('gamedvr', 'hags', 'mouse', 'sticky', 'powerplan', 'hiber', 'powerthrottle', 'usbsuspend', 'windowedopt', 'pcieaspm') }
@@ -314,6 +316,7 @@ function Invoke-Preset([string]$kind) {
     Show-Review
 }
 function Invoke-ResetToWindows {
+    Ensure-ListBuilt
     $cnt = 0
     foreach ($it in $script:Items) {
         if ($it.Appx -or -not $it.Toggle) { continue }
@@ -373,6 +376,7 @@ function Start-Wizard {
     Show-View 'wizard'
 }
 function Complete-Wizard {
+    Ensure-ListBuilt
     $want = Get-PlanWant $script:Answers
     foreach ($it in $script:Items) {
         if (-not $it.Toggle.IsEnabled) { continue }
@@ -591,6 +595,7 @@ function Export-Profile {
     $dlg = New-Object Microsoft.Win32.SaveFileDialog
     $dlg.Filter = 'Профиль OknoTune (*.json)|*.json'; $dlg.FileName = 'oknotune-profile.json'
     if (-not $dlg.ShowDialog($script:Win)) { return }
+    Ensure-ListBuilt
     $sel = [ordered]@{}
     foreach ($it in $script:Items) { if ($it.Toggle) { $sel[$it.Id] = [bool]$it.Toggle.IsChecked } }
     ConvertTo-Json -InputObject ([ordered]@{ App = 'OknoTune'; Version = 1; Items = $sel }) -Depth 4 | Set-Content -Path $dlg.FileName -Encoding UTF8
@@ -602,6 +607,7 @@ function Import-Profile {
     if (-not $dlg.ShowDialog($script:Win)) { return }
     try { $p = ConvertFrom-Json (Get-Content -Path $dlg.FileName -Raw -Encoding UTF8) } catch { $p = $null }
     if (-not $p -or $p.App -ne 'OknoTune' -or -not $p.Items) { [void][Windows.MessageBox]::Show($script:Win, 'Это не файл профиля OknoTune.', 'OknoTune'); return }
+    Ensure-ListBuilt
     $n = 0
     foreach ($pr in $p.Items.PSObject.Properties) {
         $it = $script:ItemsById[$pr.Name]

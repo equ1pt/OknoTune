@@ -241,7 +241,7 @@ function Show-PickOverlay($cfg) {
     $list = New-Object Windows.Controls.StackPanel
     [void]$script:OvBody.Children.Add($list)
 
-    $rows = @()
+    $rows = New-Object System.Collections.Generic.List[object]
     foreach ($it in $cfg.Items) {
         $row = New-Xaml $PickRowXaml
         $cb = $row.FindName('C'); $cb.Style = $script:Styles.Check; $cb.IsChecked = [bool]$it.Checked
@@ -286,7 +286,7 @@ function Show-PickOverlay($cfg) {
             Update-PickRow $e.Row ([bool]$e.Cb.IsChecked); Update-PickSummary
         })
         [void]$list.Children.Add($row)
-        $rows += $entry
+        $rows.Add($entry)
     }
 
     $summary = New-Object Windows.Controls.TextBlock
@@ -302,7 +302,7 @@ function Show-PickOverlay($cfg) {
     } $null 'Primary'
     $confirmBtn = $script:OvButtons.Children[$script:OvButtons.Children.Count - 1]
 
-    $script:PickState = @{ Rows = $rows; ShowSize = [bool]$cfg.ShowSize; Summary = $summary; ConfirmBtn = $confirmBtn; OnConfirm = $cfg.OnConfirm; Qh = $qh; Q = $q }
+    $script:PickState = @{ Rows = $rows.ToArray(); ShowSize = [bool]$cfg.ShowSize; Summary = $summary; ConfirmBtn = $confirmBtn; OnConfirm = $cfg.OnConfirm; Qh = $qh; Q = $q }
     $q.Add_TextChanged({
         $p = $script:PickState; $f = $p.Q.Text.Trim().ToLowerInvariant()
         $p.Qh.Visibility = $(if ($p.Q.Text) { 'Collapsed' } else { 'Visible' })
