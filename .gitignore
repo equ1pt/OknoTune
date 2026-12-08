@@ -14,7 +14,8 @@ Thumbs.db
 Desktop.ini
 $RECYCLE.BIN/
 
-# Редакторы
+# Редакторы и локальные настройки агентов
 .vscode/
 .idea/
 *.swp
+/.agents/
