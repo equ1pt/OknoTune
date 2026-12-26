@@ -10,7 +10,11 @@ function Update-Card($it) {
     if (-not $it.Card) { return }
     $pending = Test-Pending $it
     if ($it.Appx -and $it.State -eq 'on') { $it.Toggle.IsEnabled = $false }
-    $txt = switch ($it.State) { 'on' { if ($it.Appx) { 'Удалено' } else { 'Применено' } } 'partial' { 'Применено частично' } default { if ($it.Appx) { 'Установлено' } else { 'Не применено' } } }
+    $txt = switch ($it.State) {
+        'on'      { if ($it.Appx) { 'Удалено' } elseif ($it.Enables) { 'Включено' } else { 'Отключено' } }
+        'partial' { if ($it.Enables) { 'Включено частично' } else { 'Отключено частично' } }
+        default   { if ($it.Appx) { 'Установлено' } elseif ($it.Enables) { 'Отключено в системе' } else { 'Включено в системе' } }
+    }
     $col = switch ($it.State) { 'on' { '#4ADE80' } 'partial' { '#E3B341' } default { '#6B7380' } }
     if ($pending) { $txt += "  →  будет: $(Get-Verb $it -Done)"; $col = '#7FA8FF' }
     $it.StatusTb.Text = $txt
@@ -44,21 +48,29 @@ function Update-View {
     foreach ($h in $script:Headers.Values) { $h.Visibility = 'Collapsed' }
     # видимые плитки раскладываем заново, иначе на месте скрытых остались бы дыры
     foreach ($g in $script:CatGrids.Values) { $g.Children.Clear() }
-    $shown = 0; $on = 0
+    $shown = 0; $on = 0; $hiddenExpert = 0
+    $showExpert = [bool]$script:ChipExpert.IsChecked
     foreach ($it in $script:Items) {
         $text = "$($it.Title) $($it.Short) $($it.Desc) $($it.Warn)"
-        $vis = ($all -or $it.Cat -eq $script:CurCat) -and
-               (-not $q -or $text.IndexOf($q, [StringComparison]::OrdinalIgnoreCase) -ge 0) -and
-               (-not $script:ChipPending.IsChecked -or $it.State -ne 'on') -and
-               (-not $script:ChipSafe.IsChecked -or $it.Impact -eq 'none') -and
-               (-not $script:ChipReboot.IsChecked -or $it.Reboot)
+        $baseVis = ($all -or $it.Cat -eq $script:CurCat) -and
+                   (-not $q -or $text.IndexOf($q, [StringComparison]::OrdinalIgnoreCase) -ge 0) -and
+                   (-not $script:ChipPending.IsChecked -or $it.State -ne 'on') -and
+                   (-not $script:ChipSafe.IsChecked -or $it.Impact -eq 'none') -and
+                   (-not $script:ChipReboot.IsChecked -or $it.Reboot)
+        $vis = $baseVis
+        if ($vis -and $it.Expert -and -not $showExpert -and -not $q -and -not (Test-Pending $it)) {
+            $vis = $false
+            $hiddenExpert++
+        }
         $it.Card.Visibility = $(if ($vis) { 'Visible' } else { 'Collapsed' })
         if ($vis) { $shown++; if ($it.State -eq 'on') { $on++ }; $script:Headers[$it.Cat].Visibility = 'Visible'; Add-Tile2 $script:CatGrids[$it.Cat] $it.Card }
     }
     $script:Heading.Text = $(if ($all) { 'Все настройки' } else { $script:CurCat })
-    $script:SubHeading.Text = $(if ($shown) { "Показано: $shown  ·  уже применено: $on" } else { 'Ничего не найдено. Попробуйте снять фильтры.' })
+    $sub = $(if ($shown) { "Показано: $shown  ·  настроено: $on" } else { 'Ничего не найдено. Попробуйте снять фильтры.' })
+    if ($hiddenExpert -gt 0) { $sub += "  ·  скрыто сложных: $hiddenExpert (включите «Сложные и системные»)" }
+    $script:SubHeading.Text = $sub
 }
-function Reset-Toggles { foreach ($it in $script:Items) { if ($it.Toggle) { $it.Toggle.IsChecked = ($it.State -eq 'on') } } }
+function Reset-Toggles { foreach ($it in $script:Items) { if ($it.Toggle) { $it.Toggle.IsChecked = Get-ToggleForApply $it ($it.State -eq 'on') } } }
 function Build-List {
     $byCat = @{}
     foreach ($it in $script:Items) {
@@ -71,10 +83,20 @@ function Build-List {
         $h = New-Xaml $HeaderXaml
         $h.FindName('L').Text = $cat.ToUpper()
         $all = $h.FindName('All'); $all.Style = $script:Styles.Link; $all.Tag = $cat
+        $all.Content = $(if ($cat -eq 'Приложения') { 'Удалить всё в разделе' } elseif (@($inCat | Where-Object { $_.Enables }).Count -gt 0) { 'Оптимизировать всё в разделе' } else { 'Отключить всё в разделе' })
         $all.Add_Click({
-            foreach ($x in $script:Items) { if ($x.Cat -eq $this.Tag -and $x.Card.Visibility -eq 'Visible' -and $x.Toggle.IsEnabled) { $x.Toggle.IsChecked = $true } }
+            foreach ($x in $script:Items) { if ($x.Cat -eq $this.Tag -and $x.Card.Visibility -eq 'Visible' -and $x.Toggle.IsEnabled) { $x.Toggle.IsChecked = Get-ToggleForApply $x $true } }
             Update-Pending
         })
+        if ($cat -eq 'Игры') {
+            $fsoBtn = New-Object Windows.Controls.Button
+            $fsoBtn.Content = 'FSO для игры…'
+            $fsoBtn.Style = $script:Styles.Link
+            $fsoBtn.Margin = '0,0,16,0'
+            $fsoBtn.ToolTip = 'Отключить полноэкранные оптимизации Windows для конкретной игры (.exe)'
+            $fsoBtn.Add_Click({ Show-FsoOverlay })
+            $h.FindName('RightBtns').Children.Insert(0, $fsoBtn)
+        }
         if (-not $script:Headers.Count) { $h.Margin = '2,0,4,10' }
         $script:Headers[$cat] = $h; [void]$script:List.Children.Add($h)
         $grid = New-Object Windows.Controls.Grid; $grid.Margin = '0,0,-10,0'
@@ -83,23 +105,106 @@ function Build-List {
         foreach ($it in $inCat) {
             $card = New-Xaml $CardXaml
             $card.FindName('T').Text = $it.Title
-            $card.FindName('Sh').Text = $it.Short
-            $card.FindName('D').Text = $it.Desc
+            $shortTxt = if ($it.Appx) {
+                'Выключите, чтобы удалить для текущего пользователя'
+            } elseif ($it.Short) {
+                $s = $it.Short
+                if ($s -cmatch '^[А-ЯЁ][а-яё]') { $s = $s.Substring(0, 1).ToLower($script:Ru) + $s.Substring(1) }
+                "$(if ($it.Enables) { 'При включении' } else { 'При отключении' }): $s"
+            } else { '' }
+            $card.FindName('Sh').Text = $shortTxt
             if ($it.Warn) { $w = $card.FindName('W'); $w.Text = "⚠  $($it.Warn)"; $w.Foreground = Brush $WarnColor[$it.Impact]; $w.Visibility = 'Visible' }
             $stripe = $card.FindName('Stripe'); $stripe.Background = Brush $ImpactColor[$it.Impact]; $stripe.ToolTip = $ImpactText[$it.Impact]
             if ($it.Reboot) { $card.FindName('Boot').Visibility = 'Visible' }
-            $more = $card.FindName('More'); $more.Style = $script:Styles.Link; $more.Tag = $card.FindName('D')
-            $more.Add_Click({
-                $open = $this.Tag.Visibility -ne 'Visible'
-                $this.Tag.Visibility = $(if ($open) { 'Visible' } else { 'Collapsed' })
-                $this.Content = $(if ($open) { 'Свернуть ▴' } else { 'Подробнее ▾' })
-            })
+            $more = $card.FindName('More'); $more.Style = $script:Styles.Link
+            if (-not $it.Desc) {
+                $more.Visibility = 'Collapsed'
+            } else {
+                $more.Tag = $it
+                $more.Add_Click({ Show-InfoPopup $this $this.Tag.Title $this.Tag.Desc })
+            }
             $cb = $card.FindName('C'); $cb.Style = $script:Styles.Toggle; $cb.Tag = $it
             $cb.Add_Click({ Update-Card $this.Tag; Update-Pending })
             $it.Card = $card; $it.Toggle = $cb; $it.StatusTb = $card.FindName('S')
             Add-Tile2 $grid $card
         }
     }
+}
+#endregion
+
+#region Per-game Fullscreen Optimizations (FSO)
+$script:FsoKey = 'HKCU:\Software\Microsoft\Windows NT\CurrentVersion\AppCompatFlags\Layers'
+function Get-FsoGames {
+    $out = New-Object System.Collections.Generic.List[object]
+    $k = try { Open-Key $script:FsoKey $false $false } catch { $null }
+    if (-not $k) { return $out.ToArray() }
+    try {
+        foreach ($n in $k.GetValueNames()) {
+            $raw = "$($k.GetValue($n))"
+            if ($raw -match '\bDISABLEDXMAXIMIZEDWINDOWEDMODE\b') {
+                $out.Add([pscustomobject]@{ Path = $n; Name = (Split-Path $n -Leaf); Raw = $raw })
+            }
+        }
+    } finally { $k.Close() }
+    $out.ToArray()
+}
+function Set-GameFso([string]$exePath, [bool]$disable) {
+    if (-not $exePath) { return }
+    $cur = Get-RegRaw $script:FsoKey $exePath
+    $tokens = New-Object System.Collections.Generic.List[string]
+    if ($cur -and $cur.Value) {
+        foreach ($t in ($cur.Value -split '\s+')) {
+            if ($t -and $t -ne '~' -and $t -ine 'DISABLEDXMAXIMIZEDWINDOWEDMODE') { $tokens.Add($t) }
+        }
+    }
+    if ($disable) {
+        $tokens.Add('DISABLEDXMAXIMIZEDWINDOWEDMODE')
+        Set-Reg $script:FsoKey $exePath ('~ ' + ($tokens -join ' ')) 'String'
+    } elseif ($tokens.Count) {
+        Set-Reg $script:FsoKey $exePath ('~ ' + ($tokens -join ' ')) 'String'
+    } else {
+        Remove-Reg $script:FsoKey $exePath
+    }
+}
+function Show-FsoOverlay {
+    Show-Overlay 'Полноэкранные оптимизации (FSO) для игры' 'Отключение FSO для конкретной игры иногда снижает задержку ввода в полноэкранном режиме, не ломая HDR и Alt+Tab в остальных программах.'
+    $games = @(Get-FsoGames)
+    if (-not $games.Count) {
+        Add-OvText 'Пока не добавлено ни одной игры.' '#8B93A1' 13 '0,4,0,6'
+    } else {
+        foreach ($g in $games) {
+            $card = New-Object Windows.Controls.Border
+            $card.CornerRadius = 8; $card.Background = Brush '#171B22'; $card.BorderBrush = Brush '#232831'; $card.BorderThickness = 1; $card.Padding = '12,8'; $card.Margin = '0,0,0,6'
+            $row = New-Object Windows.Controls.Grid
+            $c1 = New-Object Windows.Controls.ColumnDefinition; $c1.Width = '*'
+            $c2 = New-Object Windows.Controls.ColumnDefinition; $c2.Width = 'Auto'
+            [void]$row.ColumnDefinitions.Add($c1); [void]$row.ColumnDefinitions.Add($c2)
+            $sp = New-Object Windows.Controls.StackPanel; $sp.VerticalAlignment = 'Center'
+            $nm = New-Object Windows.Controls.TextBlock; $nm.Text = $g.Name; $nm.FontSize = 13; $nm.FontWeight = 'SemiBold'; $nm.Foreground = Brush '#E6E8EB'
+            $pt = New-Object Windows.Controls.TextBlock; $pt.Text = $g.Path; $pt.FontSize = 11; $pt.Foreground = Brush '#8B93A1'; $pt.TextTrimming = 'CharacterEllipsis'; $pt.ToolTip = $g.Path
+            [void]$sp.Children.Add($nm); [void]$sp.Children.Add($pt)
+            $btn = New-AppButton 'Вернуть' $g.Path 'Btn' {
+                Set-GameFso $this.Tag $false
+                Write-Log "FSO возвращён для: $($this.Tag)"
+                Show-FsoOverlay
+            }
+            $btn.Padding = '10,4'; $btn.FontSize = 11.5; $btn.Margin = '10,0,0,0'
+            [Windows.Controls.Grid]::SetColumn($btn, 1)
+            [void]$row.Children.Add($sp); [void]$row.Children.Add($btn)
+            $card.Child = $row
+            [void]$script:OvBody.Children.Add($card)
+        }
+    }
+    Add-OvButton 'Закрыть' { Hide-Overlay } $null
+    Add-OvButton 'Выбрать игру (.exe)…' {
+        $dlg = New-Object Microsoft.Win32.OpenFileDialog
+        $dlg.Filter = 'Игры и программы (*.exe)|*.exe'
+        if ($dlg.ShowDialog($script:Win)) {
+            Set-GameFso $dlg.FileName $true
+            Write-Log "FSO отключён для: $($dlg.FileName)"
+            Show-FsoOverlay
+        }
+    } $null 'Primary'
 }
 #endregion
 
@@ -132,6 +237,7 @@ function Start-FadeIn($el) {
     $tt.BeginAnimation([Windows.Media.TranslateTransform]::YProperty, (New-Object Windows.Media.Animation.DoubleAnimation -Property @{ From = 8; To = 0; Duration = $dur; EasingFunction = $ease }))
 }
 function Show-View([string]$v) {
+    Hide-InfoPopup
     $script:CurView = $v
     $views = @{ home = $script:HomeView; wizard = $script:WizardView; list = $script:ListView; history = $script:HistoryView; clean = $script:CleanView; uninstall = $script:UninstallView; startup = $script:StartupView; drivers = $script:DriversView; apps = $script:AppsView; fixes = $script:FixView }
     foreach ($k in $views.Keys) { $views[$k].Visibility = $(if ($k -eq $v) { 'Visible' } else { 'Collapsed' }) }
@@ -221,8 +327,8 @@ function Update-Home {
         $script:HomeStartup.Text = "$onSu активных из $($script:StartupItems.Count)"
     }
     if (-not $script:HomeHealthDone -and -not $script:BgJobs['homehealth']) {
-        $script:HomeStartup.Text = '…'; $script:HomeGpu.Text = '…'; $script:HomeSmart.Text = 'SMART: …'
-        $fns = @('Get-StartupItems', 'Get-ApprovedMap', 'Open-Key', 'Get-RegRaw', 'Resolve-CommandExe', 'Get-AgeMonths', 'Format-Age', 'Get-HomeBottlenecks')
+        $script:HomeStartup.Text = '…'; $script:HomeGpu.Text = '…'
+        $fns = @('Get-StartupItems', 'Get-ApprovedMap', 'Open-Key', 'Get-RegRaw', 'Format-RegVal', 'Resolve-CommandExe', 'Get-AgeMonths', 'Format-Age', 'Get-HomeBottlenecks')
         Start-Bg 'homehealth' $fns @{ RunKeys = $script:RunKeys; StartupFolders = $script:StartupFolders; SuOffExt = $SuOffExt } {
             param($sync)
             $su = @(Get-StartupItems)
@@ -236,26 +342,8 @@ function Update-Home {
                     $gpuTxt = "$($gpu.Name)$(if ($age) { " ($age)" })"
                 }
             } catch {}
-            $smartTxt = ''; $smartCol = '#8B93A1'
-            try {
-                $drv = $env:SystemDrive.TrimEnd(':')
-                $pd = Get-Partition -DriveLetter $drv -ErrorAction Stop | Get-Disk -ErrorAction Stop | Get-PhysicalDisk -ErrorAction Stop | Select-Object -First 1
-                if ($pd) {
-                    $rel = $pd | Get-StorageReliabilityCounter -ErrorAction SilentlyContinue
-                    $parts = New-Object System.Collections.ArrayList
-                    if ($pd.MediaType -and $pd.MediaType -ne 'Unspecified') { [void]$parts.Add("$($pd.MediaType)") }
-                    if ($rel -and $null -ne $rel.Temperature -and $rel.Temperature -gt 0) { [void]$parts.Add("$($rel.Temperature) °C") }
-                    if ($rel -and $null -ne $rel.Wear) { [void]$parts.Add("износ $($rel.Wear)%") }
-                    $hl = $(if ($pd.HealthStatus -eq 'Healthy') { 'ОК' } else { "$($pd.HealthStatus)" })
-                    [void]$parts.Add($hl)
-                    $smartTxt = $parts -join ' · '
-                    if ($pd.HealthStatus -ne 'Healthy' -or ($rel -and ($rel.Wear -ge 80 -or $rel.Temperature -ge 65))) { $smartCol = '#FF7B72' }
-                    elseif ($rel -and ($rel.Wear -ge 50 -or $rel.Temperature -ge 55)) { $smartCol = '#F2CC60' }
-                    else { $smartCol = '#7EE2A0' }
-                }
-            } catch {}
             $diag = @(Get-HomeBottlenecks)
-            @{ SuText = "$suOn активных из $($su.Count)"; GpuText = $gpuTxt; SmartText = $smartTxt; SmartColor = $smartCol; Diag = $diag }
+            @{ SuText = "$suOn активных из $($su.Count)"; GpuText = $gpuTxt; Diag = $diag }
         } $null {
             param($s)
             $script:HomeHealthDone = $true
@@ -263,8 +351,6 @@ function Update-Home {
                 $r = $s.Result[0]
                 $script:HomeStartup.Text = $r.SuText
                 $script:HomeGpu.Text = $r.GpuText
-                $script:HomeSmart.Text = $(if ($r.SmartText) { "SMART: $($r.SmartText)" } else { 'SMART: недоступно' })
-                if ($r.SmartColor) { $script:HomeSmart.Foreground = Brush $r.SmartColor }
                 $script:DiagList.Children.Clear()
                 $items = @($r.Diag)
                 if ($items.Count) {
@@ -291,7 +377,7 @@ function Update-Home {
                     $script:DiagBanner.Visibility = 'Collapsed'
                 }
             } else {
-                $script:HomeStartup.Text = '—'; $script:HomeGpu.Text = '—'; $script:HomeSmart.Text = 'SMART: —'
+                $script:HomeStartup.Text = '—'; $script:HomeGpu.Text = '—'
             }
         }
     }
@@ -310,7 +396,7 @@ function Invoke-Preset([string]$kind) {
         if ($it.Appx -or -not $it.Toggle -or -not $it.Toggle.IsEnabled) { continue }
         $safeHit = ($kind -eq 'privacy' -and $it.Cat -eq 'Приватность' -and $it.Impact -eq 'none') -or
                    ($kind -ne 'privacy' -and $it.Impact -eq 'none' -and $it.Auto)
-        if ($safeHit -or ($extra -contains $it.Id)) { $it.Toggle.IsChecked = $true }
+        if ($safeHit -or ($extra -contains $it.Id)) { $it.Toggle.IsChecked = Get-ToggleForApply $it $true }
     }
     Update-Pending
     Show-Review
@@ -320,8 +406,8 @@ function Invoke-ResetToWindows {
     $cnt = 0
     foreach ($it in $script:Items) {
         if ($it.Appx -or -not $it.Toggle) { continue }
-        if ($it.State -ne 'off') { $it.Toggle.IsChecked = $false; $cnt++ }
-        else { $it.Toggle.IsChecked = $false }
+        $it.Toggle.IsChecked = Get-ToggleForApply $it $false
+        if (Test-Pending $it) { $cnt++ }
     }
     Update-Pending
     if ($cnt -eq 0) {
@@ -380,8 +466,8 @@ function Complete-Wizard {
     $want = Get-PlanWant $script:Answers
     foreach ($it in $script:Items) {
         if (-not $it.Toggle.IsEnabled) { continue }
-        if ($want.ContainsKey($it.Id)) { $it.Toggle.IsChecked = $want[$it.Id] }
-        else { $it.Toggle.IsChecked = ($it.State -eq 'on') }
+        if ($want.ContainsKey($it.Id)) { $it.Toggle.IsChecked = Get-ToggleForApply $it $want[$it.Id] }
+        else { $it.Toggle.IsChecked = Get-ToggleForApply $it ($it.State -eq 'on') }
     }
     Update-Pending
     Show-Review
@@ -404,13 +490,14 @@ function Show-Review {
         if (-not $inCat.Count) { continue }
         Add-OvText $c.ToUpper() '#6B7380' 11 '0,8,0,6' -Bold
         foreach ($it in $inCat) {
-            $dot = $(if ($it.Toggle.IsChecked) { $ImpactColor[$it.Impact] } else { '#6B7380' })
-            # для применяемых — что получится (Short с карточки), а не глагол, который легко понять наоборот
-            $tail = $(if ($it.Toggle.IsChecked -and -not $it.Appx -and $it.Short) { $it.Short } else { Get-Verb $it })
+            $wantApply = Get-WantApply $it
+            $dot = $(if ($wantApply) { $ImpactColor[$it.Impact] } else { '#6B7380' })
+            # для применяемых — действие и что получится (Short с карточки), чтобы не понять наоборот
+            $tail = $(if ($wantApply -and -not $it.Appx -and $it.Short) { "$(Get-Verb $it) — $($it.Short)" } else { Get-Verb $it })
             Add-OvLine $it.Title "  —  $tail" $dot
         }
     }
-    $on = @($changes | Where-Object { $_.Toggle.IsChecked -and $_.Warn -and -not $_.Appx })
+    $on = @($changes | Where-Object { (Get-WantApply $_) -and $_.Warn -and -not $_.Appx })
     $breaks = @($on | Where-Object { $_.Impact -eq 'breaks' } | ForEach-Object { $_.Warn })
     $minor = @($on | Where-Object { $_.Impact -eq 'minor' } | ForEach-Object { $_.Warn })
     if ($breaks.Count) { Add-OvBox 'Перестанет работать' $breaks '#2A1414' '#6B2A2A' '#FF9B94' }
@@ -433,13 +520,20 @@ function New-RestorePoint([string]$desc) {
     # Windows создаёт максимум одну точку за 24 часа; frequency=0 снимает лимит на время вызова
     $srKey = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\SystemRestore'
     $freqPrev = Get-RegRaw $srKey 'SystemRestorePointCreationFrequency'
-    $freqSet = $freqPrev -and $freqPrev.Value -ne '0'
-    if ($freqSet) { try { Set-Reg $srKey 'SystemRestorePointCreationFrequency' 0 'DWord' } catch { $freqSet = $false } }
+    $freqChanged = (-not $freqPrev) -or ($freqPrev.Value -ne '0')
+    if ($freqChanged) { try { Set-Reg $srKey 'SystemRestorePointCreationFrequency' 0 'DWord' } catch { $freqChanged = $false } }
     $w = $null; $err = $null
     try { Checkpoint-Computer -Description $desc -RestorePointType MODIFY_SETTINGS -ErrorAction Stop -WarningVariable w -WarningAction SilentlyContinue }
     catch { $err = $_.Exception.Message }
+    finally {
+        if ($freqChanged) {
+            try {
+                if ($freqPrev) { Set-Reg $srKey 'SystemRestorePointCreationFrequency' $freqPrev.Value $freqPrev.Kind }
+                else { Remove-Reg $srKey 'SystemRestorePointCreationFrequency' }
+            } catch {}
+        }
+    }
     if ($w) { $err = "$w" }
-    if ($freqSet) { try { Set-Reg $srKey 'SystemRestorePointCreationFrequency' $freqPrev.Value $freqPrev.Kind } catch {} }
     $err
 }
 function Confirm-HomeRestore {
@@ -466,14 +560,14 @@ function Invoke-Changes($changes, [bool]$restore) {
         }
     }
     Update-TaskCache
-    $snap = @($changes | ForEach-Object { Get-Snapshot $_ ([bool]$_.Toggle.IsChecked) })
+    $snap = @($changes | ForEach-Object { Get-Snapshot $_ (Get-WantApply $_) })
     $file = Join-Path $script:DataDir ('snapshot-{0:yyyyMMdd-HHmmss}.json' -f (Get-Date))
     ConvertTo-Json -InputObject $snap -Depth 6 | Set-Content -Path $file -Encoding UTF8
     $ok = @(); $bad = @(); $reboot = $false; $i = 0
     foreach ($it in $changes) {
-        $i++; $en = [bool]$it.Toggle.IsChecked
+        $i++; $en = Get-WantApply $it
         $script:OvProgress.Value = 100 * $i / $changes.Count
-        Write-Log ('{0}: {1}' -f $(if ($en) { 'Применяю' } else { 'Возвращаю' }), $it.Title); Pump
+        Write-Log ('{0}: {1}' -f $(if ($en) { if ($it.Appx) { 'Удаляю' } elseif ($it.Enables) { 'Включаю' } else { 'Отключаю' } } else { 'Возвращаю' }), $it.Title); Pump
         try { Set-TweakState $it $en; $ok += "$($it.Title)  —  $(Get-Verb $it -Done)"; if ($it.Reboot) { $reboot = $true } }
         catch { $bad += "$($it.Title): $($_.Exception.Message)"; Write-Log "Ошибка «$($it.Title)»: $($_.Exception.Message)" }
     }
@@ -583,6 +677,8 @@ function Invoke-Undo([string]$path) {
     }
     $f = Get-Item $path
     Rename-Item -Path $path -NewName ($f.Name -replace '^snapshot-', 'restored-')
+    if (@($entries | Where-Object { $_.Id -like 'startup:*' }).Count) { $script:StartupBuilt = $false }
+    if (@($entries | Where-Object { $_.Id -eq 'fix:dns' }).Count -and $script:FixBuilt -and $script:DnsLabel) { $script:DnsLabel.Text = Get-DnsLabel }
     Update-Caches; Update-States; Reset-Toggles; Update-Pending
     if ($reboot) { Set-RebootPending }
     Write-Log "Откат: восстановлено $($ok.Count), ошибок $($bad.Count)"
@@ -597,7 +693,7 @@ function Export-Profile {
     if (-not $dlg.ShowDialog($script:Win)) { return }
     Ensure-ListBuilt
     $sel = [ordered]@{}
-    foreach ($it in $script:Items) { if ($it.Toggle) { $sel[$it.Id] = [bool]$it.Toggle.IsChecked } }
+    foreach ($it in $script:Items) { if ($it.Toggle) { $sel[$it.Id] = Get-WantApply $it } }
     ConvertTo-Json -InputObject ([ordered]@{ App = 'OknoTune'; Version = 1; Items = $sel }) -Depth 4 | Set-Content -Path $dlg.FileName -Encoding UTF8
     Write-Log "Профиль сохранён: $($dlg.FileName) (настроек: $($sel.Count))"
 }
@@ -611,10 +707,10 @@ function Import-Profile {
     $n = 0
     foreach ($pr in $p.Items.PSObject.Properties) {
         $it = $script:ItemsById[$pr.Name]
-        if ($it -and $it.Toggle -and $it.Toggle.IsEnabled) { $it.Toggle.IsChecked = [bool]$pr.Value; $n++ }
+        if ($it -and $it.Toggle -and $it.Toggle.IsEnabled) { $it.Toggle.IsChecked = Get-ToggleForApply $it ([bool]$pr.Value); $n++ }
     }
     Update-Pending; Update-View
-    Write-Log "Профиль загружен: отмечено настроек $n. Проверьте и нажмите «Проверить и применить»"
+    Write-Log "Профиль загружен: загружено настроек $n. Проверьте и нажмите «Проверить и применить»"
 }
 #endregion
 
@@ -637,7 +733,7 @@ function Get-WinLabel {
 function Get-ReportUrl([string]$log) {
     # раздел — по текущей вкладке; значения должны совпадать с пунктами списка в форме
     $section = switch ($script:CurView) { { $_ -in 'home', 'wizard' } { 'Главное окно' } 'list' { 'Настройки' }
-        { $_ -in 'clean', 'startup', 'drivers', 'fixes', 'apps' } { 'Инструменты' } default { 'Другое' } }
+        { $_ -in 'clean', 'uninstall', 'startup', 'drivers', 'fixes', 'apps' } { 'Инструменты' } default { 'Другое' } }
     $q = "usp=pp_url&$($FeedbackFields.Section)=$([Uri]::EscapeDataString($section))&$($FeedbackFields.Version)=$([Uri]::EscapeDataString($script:Version))&$($FeedbackFields.Windows)=$([Uri]::EscapeDataString((Get-WinLabel)))"
     # в ссылку — только конец журнала: длину адреса ограничивает браузер; полный журнал уходит в буфер обмена
     $tail = @($log -split "`n"); $take = $tail.Count

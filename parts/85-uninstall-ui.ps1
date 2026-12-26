@@ -92,7 +92,7 @@ function Invoke-UninstallApp($app) {
         $pkgPath = Join-Path $env:LOCALAPPDATA ("Packages\" + $app.PackageFamilyName)
         if ($app.PackageFamilyName -and (Test-Path -LiteralPath $pkgPath)) {
             $item = Get-Item -LiteralPath $pkgPath -Force -ErrorAction SilentlyContinue
-            $sz = [long](@(Get-FilesSafe $pkgPath) | Measure-Object Length -Sum).Sum
+            $sz = [WT.FastFs]::GetDirSize($pkgPath, 0)
             $fObj = @{ Kind = 'msix'; Name = $app.PackageFamilyName; Path = $pkgPath; Root = 'Packages (MSIX)'; Size = $sz; LastWrite = $(if ($item) { $item.LastWriteTime.ToString('dd.MM.yyyy') } else { '-' }); Checked = $true }
             Show-PickOverlay @{
                 Title = "Остатки после $($app.Name)"

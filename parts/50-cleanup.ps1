@@ -74,13 +74,16 @@ function Invoke-Clean($c) {
 }
 $Lad = $env:LOCALAPPDATA
 $script:CleanItems = @(
-    @{ Id = 'usertemp'; Title = 'Временные файлы пользователя'; Impact = 'none'; Default = $true; MinAge = 24
+    @{ Id = 'usertemp'; Title = 'Временные файлы программ'; Impact = 'none'; Default = $true; MinAge = 24
+       Short = 'Рабочий мусор программ — удалять безопасно, свежие файлы не тронем'
        Desc = 'Папка TEMP вашей учётной записи. Файлы моложе суток не трогаем: их может использовать работающий установщик.'
        Paths = { $env:TEMP } }
     @{ Id = 'wintemp'; Title = 'Временные файлы Windows'; Impact = 'none'; Default = $true; MinAge = 24
+       Short = 'Служебные файлы системы — можно смело очищать'
        Desc = 'Системная папка Windows\Temp. Файлы моложе суток не трогаем.'
        Paths = { "$env:windir\Temp" } }
-    @{ Id = 'wucache'; Title = 'Загрузки Windows Update'; Impact = 'none'; Default = $true
+    @{ Id = 'wucache'; Title = 'Старые файлы обновлений'; Impact = 'none'; Default = $true
+       Short = 'Уже установленные пакеты обновлений просто занимают место'
        Desc = 'Пакеты уже скачанных обновлений и старые папки SoftwareDistribution.old / catroot2.old после сброса обновлений.'
        Paths = {
            @("$env:windir\SoftwareDistribution\Download") +
@@ -88,31 +91,39 @@ $script:CleanItems = @(
            @(Get-ChildItem "$env:windir\System32" -Directory -Filter 'catroot2.old-*' -Force -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName })
        }
        Before = { Stop-Service wuauserv, bits -Force -ErrorAction SilentlyContinue } }
-    @{ Id = 'docache'; Title = 'Кэш оптимизации доставки'; Impact = 'none'; Default = $true
+    @{ Id = 'docache'; Title = 'Копии обновлений для раздачи'; Impact = 'none'; Default = $true
+       Short = 'Windows хранит их для других ПК — вам они не нужны'
        Desc = 'Копии обновлений, которые Windows хранит, чтобы раздавать другим ПК.'
        Paths = { "$env:windir\ServiceProfiles\NetworkService\AppData\Local\Microsoft\Windows\DeliveryOptimization\Cache" }
        Clean = { Delete-DeliveryOptimizationCache -Force -ErrorAction SilentlyContinue } }
-    @{ Id = 'wer'; Title = 'Отчёты об ошибках'; Impact = 'none'; Default = $true
+    @{ Id = 'wer'; Title = 'Отчёты о сбоях программ'; Impact = 'none'; Default = $true
+       Short = 'Старые отчёты об ошибках — безопасно удалить'
        Desc = 'Отчёты о сбоях программ, которые Windows собирала для отправки в Microsoft.'
        Paths = { "$env:ProgramData\Microsoft\Windows\WER\ReportArchive", "$env:ProgramData\Microsoft\Windows\WER\ReportQueue", "$Lad\Microsoft\Windows\WER" } }
-    @{ Id = 'thumbs'; Title = 'Кэш миниатюр'; Impact = 'none'; Default = $true
+    @{ Id = 'thumbs'; Title = 'Миниатюры картинок в папках'; Impact = 'none'; Default = $true
+       Short = 'Эскизы пересоздадутся сами, ваши фото и видео не пострадают'
        Desc = 'Превью картинок и видео в Проводнике. Пересоздастся сам при просмотре папок (занятые файлы пропускаются).'
        Paths = { Get-ChildItem "$Lad\Microsoft\Windows\Explorer" -Filter 'thumbcache_*.db' -Force -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName } } }
-    @{ Id = 'logs'; Title = 'Журналы установки Windows'; Impact = 'none'; Default = $true; MinAge = 24
+    @{ Id = 'logs'; Title = 'Старые журналы обновлений'; Impact = 'none'; Default = $true; MinAge = 24
+       Short = 'Технические отчёты прошлых обновлений — системе они уже не нужны'
        Desc = 'Журналы CBS и DISM от прошлых установок обновлений.'
        Paths = { "$env:windir\Logs\CBS", "$env:windir\Logs\DISM" } }
-    @{ Id = 'updaters'; Title = 'Кэши апдейтеров'; Impact = 'none'; Default = $true; MinAge = 24
+    @{ Id = 'updaters'; Title = 'Установщики прошлых обновлений'; Impact = 'none'; Default = $true; MinAge = 24
+       Short = 'Остались после обновления программ — при следующем обновлении скачаются заново'
        Desc = 'Скачанные установщики обновлений программ (*-updater и SquirrelTemp). При следующем обновлении программа скачает файл заново.'
        Paths = { @(Get-ChildItem "$Lad" -Directory -Filter '*-updater' -Force -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName }) + @("$Lad\SquirrelTemp") } }
-    @{ Id = 'dumps'; Title = 'Дампы памяти после сбоев'; Impact = 'minor'; Default = $true
+    @{ Id = 'dumps'; Title = 'Файлы после синих экранов (дампы)'; Impact = 'minor'; Default = $true
+       Short = 'Нужны только для разбора сбоев; если ПК работает стабильно — можно убрать'
        Desc = 'Файлы для разбора синих экранов и вылетов программ.'
        Warn = 'Не получится разобрать причину уже случившихся сбоев'
        Paths = { "$env:windir\Minidump", "$env:windir\MEMORY.DMP", "$Lad\CrashDumps" } }
-    @{ Id = 'shaders'; Title = 'Кэш шейдеров видеокарты'; Impact = 'minor'; Default = $false
+    @{ Id = 'shaders'; Title = 'Кэш графики игр (шейдеры)'; Impact = 'minor'; Default = $false
+       Short = 'Помогает при графических глюках; игры пересоберут кэш сами'
        Desc = 'Скомпилированные шейдеры игр DirectX, NVIDIA и AMD. Помогает при графических глюках после обновления драйвера.'
        Warn = 'Первые запуски игр будут подтормаживать, пока кэш не соберётся заново'
        Paths = { "$Lad\D3DSCache", "$Lad\NVIDIA\DXCache", "$Lad\NVIDIA\GLCache", "$Lad\AMD\DxCache", "$Lad\AMD\GLCache" } }
     @{ Id = 'browsers'; Title = 'Кэш браузеров'; Impact = 'minor'; Default = $false
+       Short = 'Временные картинки сайтов; пароли, вкладки и входы останутся'
        Desc = 'Кэш Chrome, Edge, Яндекс Браузера, Brave и Firefox. Пароли, история, вкладки и вход на сайты остаются.'
        Warn = 'Закройте браузеры перед очисткой. Сайты в первый раз будут открываться медленнее'
        Paths = {
@@ -121,24 +132,28 @@ $script:CleanItems = @(
            }
            Get-ChildItem "$Lad\Mozilla\Firefox\Profiles" -Directory -ErrorAction SilentlyContinue | ForEach-Object { "$($_.FullName)\cache2" }
        } }
-    @{ Id = 'appcaches'; Title = 'Кэши мессенджеров и Steam'; Impact = 'minor'; Default = $false
+    @{ Id = 'appcaches'; Title = 'Кэш Discord, Telegram и Steam'; Impact = 'minor'; Default = $false
+       Short = 'Временные файлы интерфейса; чаты, входы и игры не пострадают'
        Desc = 'Кэш картинок и веб-компонентов Discord, Telegram Desktop и Steam. Переписки, входы и игры не затрагиваются.'
        Warn = 'Закройте Discord, Telegram и Steam перед очисткой'
        Paths = {
            "$env:APPDATA\discord\Cache", "$env:APPDATA\discord\Code Cache", "$env:APPDATA\discord\GPUCache",
            "$env:APPDATA\Telegram Desktop\tdata\user_data\cache", "$Lad\Steam\htmlcache"
        } }
-    @{ Id = 'devcaches'; Title = 'Кэши разработки (npm, pip, NuGet)'; Impact = 'minor'; Default = $false
+    @{ Id = 'devcaches'; Title = 'Кэш инструментов разработчика'; Impact = 'minor'; Default = $false
+       Short = 'Временные пакеты npm, pip и NuGet — нужны только программистам'
        Desc = 'Кэши пакетных менеджеров npm-cache, pip и NuGet. При следующей сборке нужные пакеты скачаются заново.'
        Warn = 'Следующая установка зависимостей потребует скачивания пакетов из сети'
        Paths = { "$Lad\npm-cache", "$Lad\pip\cache", "$Lad\NuGet\v3-cache" } }
     @{ Id = 'recycle'; Title = 'Корзина'; Impact = 'breaks'; Default = $false
+       Short = 'Окончательно удалит файлы, которые вы ранее отправили в Корзину'
        Desc = 'Все файлы в корзине на всех дисках.'
        Warn = 'Удалённые файлы нельзя будет восстановить'
        Paths = { }
        Size = { $sum = [long]0; foreach ($i in (New-Object -ComObject Shell.Application).NameSpace(10).Items()) { $sum += [long]$i.ExtendedProperty('Size') }; $sum }
        Clean = { Clear-RecycleBin -Force -ErrorAction SilentlyContinue } }
-    @{ Id = 'winsxs'; Title = 'Старые версии компонентов Windows'; Impact = 'minor'; Default = $false
+    @{ Id = 'winsxs'; Title = 'Старые копии файлов Windows'; Impact = 'minor'; Default = $false
+       Short = 'Освобождает гигабайты после крупных обновлений (занимает 5–15 минут)'
        Desc = 'Удаляет заменённые обновлениями версии системных файлов (DISM /StartComponentCleanup). Займёт 5–15 минут, размер станет известен после очистки.'
        Warn = 'Уже установленные обновления нельзя будет удалить'
        Paths = { }; Size = { $null }
@@ -405,7 +420,7 @@ function Get-UninstallableApps {
         foreach ($sub in (Get-ChildItem -LiteralPath $r.Path -ErrorAction SilentlyContinue)) {
             $p = Get-ItemProperty -LiteralPath $sub.PSPath -ErrorAction SilentlyContinue
             if (-not $p -or -not $p.DisplayName -or $p.SystemComponent -eq 1 -or $p.ParentKeyName) { continue }
-            $uninst = $(if ($p.QuietUninstallString) { "$($p.UninstallString)" } else { "$($p.UninstallString)" })
+            $uninst = $(if ($p.UninstallString) { "$($p.UninstallString)" } elseif ($p.QuietUninstallString) { "$($p.QuietUninstallString)" } else { '' })
             if (-not $uninst) { continue }
             $name = "$($p.DisplayName)".Trim()
             if (-not $name -or -not $seen.Add("$name|$($p.DisplayVersion)")) { continue }

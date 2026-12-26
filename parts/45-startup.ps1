@@ -31,7 +31,7 @@ function Get-StartupItems {
     $list = New-Object System.Collections.Generic.List[object]
     foreach ($rk in $script:RunKeys) {
         $approved = Get-ApprovedMap $rk.Approved
-        $k = Open-Key $rk.P $false
+        $k = try { Open-Key $rk.P $false $false } catch { $null }
         if ($k) {
             try {
                 foreach ($n in $k.GetValueNames()) {
@@ -44,7 +44,7 @@ function Get-StartupItems {
             } finally { $k.Close() }
         }
         $bk = "$($rk.P)\OknoTuneDisabled"
-        $k = Open-Key $bk $false
+        $k = try { Open-Key $bk $false $false } catch { $null }
         if ($k) {
             try {
                 foreach ($n in $k.GetValueNames()) {
@@ -85,8 +85,12 @@ function Get-StartupItems {
         }
     } catch {}
     foreach ($it in $list) {
-        $exe = $(if ($it.Kind -eq 'file') { $it.Path } else { Resolve-CommandExe "$($it.Command)" })
-        $miss = [bool]($exe -and $exe -notmatch '\\WindowsApps\\' -and -not (Test-Path -LiteralPath $exe))
+        $exe = $(if ($it.Kind -eq 'file') { $it.Command } else { Resolve-CommandExe "$($it.Command)" })
+        $exists = $true
+        if ($exe -and $exe -notmatch '\\WindowsApps\\') {
+            $exists = try { Test-Path -LiteralPath $exe -ErrorAction SilentlyContinue } catch { $true }
+        }
+        $miss = [bool]($exe -and $exe -notmatch '\\WindowsApps\\' -and -not $exists)
         $it | Add-Member -MemberType NoteProperty -Name ExePath -Value $exe -Force
         $it | Add-Member -MemberType NoteProperty -Name Missing -Value $miss -Force
     }

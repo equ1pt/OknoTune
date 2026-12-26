@@ -68,11 +68,11 @@ $Xaml = @'
    <Setter Property="Background" Value="#2E2610"/><Setter Property="BorderBrush" Value="#6B5418"/><Setter Property="Foreground" Value="#F2CC60"/>
   </Style>
   <Style x:Key="Tile" TargetType="Button">
-   <Setter Property="Foreground" Value="#E6E8EB"/><Setter Property="Cursor" Value="Hand"/><Setter Property="Margin" Value="0,0,10,10"/>
+   <Setter Property="Foreground" Value="#E6E8EB"/><Setter Property="Cursor" Value="Hand"/><Setter Property="Margin" Value="0,0,8,8"/>
    <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
    <Setter Property="Template"><Setter.Value>
     <ControlTemplate TargetType="Button">
-     <Border x:Name="B" Background="#171B22" BorderBrush="#232831" BorderThickness="1" CornerRadius="10" Padding="16,14">
+     <Border x:Name="B" Background="#171B22" BorderBrush="#232831" BorderThickness="1" CornerRadius="10" Padding="13,11">
       <ContentPresenter HorizontalAlignment="Stretch"/>
      </Border>
      <ControlTemplate.Triggers>
@@ -174,22 +174,23 @@ $Xaml = @'
 
    <!-- Home -->
    <ScrollViewer x:Name="HomeView" Visibility="Collapsed" VerticalScrollBarVisibility="Auto">
-    <StackPanel Margin="40,34,40,28" MaxWidth="900" HorizontalAlignment="Stretch">
-     <TextBlock Text="Настроим Windows" FontSize="28" FontWeight="SemiBold"/>
-     <TextBlock Text="Ускорение, приватность и порядок в системе. Любое изменение можно откатить." Foreground="#8B93A1" FontSize="14" Margin="0,6,0,0" TextWrapping="Wrap"/>
-     <Border Background="#16213A" BorderBrush="#2B4A86" BorderThickness="1" CornerRadius="16" Padding="28,24" Margin="0,22,0,0">
+    <StackPanel Margin="32,22,32,22" MaxWidth="900" HorizontalAlignment="Stretch">
+     <TextBlock Text="Настроим Windows" FontSize="24" FontWeight="SemiBold"/>
+     <TextBlock Text="Ускорение, приватность и порядок в системе. Любое изменение можно откатить." Foreground="#8B93A1" FontSize="13" Margin="0,4,0,0" TextWrapping="Wrap"/>
+     <Border Background="#16213A" BorderBrush="#2B4A86" BorderThickness="1" CornerRadius="14" Padding="20,16" Margin="0,16,0,0">
       <Grid>
        <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
-       <Border Width="52" Height="52" CornerRadius="14" Background="#4F8CFF" VerticalAlignment="Top">
-        <TextBlock Text="&#xE945;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" Foreground="White" FontSize="24" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+       <Border Width="44" Height="44" CornerRadius="12" Background="#4F8CFF" VerticalAlignment="Top">
+        <TextBlock Text="&#xE945;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" Foreground="White" FontSize="20" HorizontalAlignment="Center" VerticalAlignment="Center"/>
        </Border>
-       <StackPanel Grid.Column="1" Margin="20,0,0,0">
-        <TextBlock Text="Быстрая настройка" FontSize="20" FontWeight="SemiBold"/>
-        <TextBlock Text="Несколько вопросов «да/нет» о том, как вы пользуетесь компьютером. Железо определим сами. OknoTune подберёт настройки и перед применением покажет, что изменится." Foreground="#AEB8CC" FontSize="13" TextWrapping="Wrap" Margin="0,6,0,0"/>
-        <TextBlock x:Name="HomePlan" Foreground="#9DB4FF" FontSize="13" TextWrapping="Wrap" Margin="0,12,0,0"/>
-        <StackPanel Orientation="Horizontal" Margin="0,16,0,0">
-         <Button x:Name="BtnStart" Content="Начать" Style="{StaticResource Primary}" Padding="28,10" FontSize="14"/>
-         <Button x:Name="BtnManual" Content="Все настройки вручную" Style="{StaticResource Btn}" Margin="10,0,0,0" Padding="18,10"/>
+       <StackPanel Grid.Column="1" Margin="16,0,0,0">
+        <TextBlock Text="Быстрая настройка" FontSize="18" FontWeight="SemiBold"/>
+        <TextBlock Text="Несколько вопросов «да/нет» о том, как вы пользуетесь компьютером. Железо определим сами. OknoTune подберёт настройки и перед применением покажет, что изменится." Foreground="#AEB8CC" FontSize="12.5" TextWrapping="Wrap" Margin="0,4,0,0"/>
+        <TextBlock x:Name="HomePlan" Foreground="#9DB4FF" FontSize="12.5" TextWrapping="Wrap" Margin="0,8,0,0"/>
+        <StackPanel Orientation="Horizontal" Margin="0,12,0,0">
+         <Button x:Name="BtnStart" Content="Начать" Style="{StaticResource Primary}" Padding="24,9" FontSize="13.5"/>
+         <Button x:Name="BtnManual" Content="Все настройки вручную" Style="{StaticResource Btn}" Margin="10,0,0,0" Padding="16,9"/>
+         <Button x:Name="BtnHomeClean" Content="Очистить компьютер" Style="{StaticResource Btn}" Margin="10,0,0,0" Padding="16,9"/>
         </StackPanel>
        </StackPanel>
       </Grid>
@@ -219,7 +220,7 @@ $Xaml = @'
      <UniformGrid Columns="3" Margin="0,0,-10,0">
       <Button Style="{StaticResource Tile}" Tag="Все" ToolTip="Открыть все настройки">
        <StackPanel>
-        <TextBlock Text="Применено настроек" FontSize="12" Foreground="#8B93A1"/>
+        <TextBlock Text="Настроено параметров" FontSize="12" Foreground="#8B93A1"/>
         <TextBlock x:Name="HomeCount" FontSize="24" FontWeight="SemiBold" Margin="0,4,0,0"/>
         <ProgressBar x:Name="HomeBar" Height="4" Margin="0,8,0,0" Foreground="#4ADE80" Background="#232A35" BorderThickness="0"/>
        </StackPanel>
@@ -232,7 +233,7 @@ $Xaml = @'
       </Button>
       <Button Style="{StaticResource Tile}" Tag="history" ToolTip="Открыть историю изменений">
        <StackPanel>
-        <TextBlock Text="Изменений можно откатить" FontSize="12" Foreground="#8B93A1"/>
+        <TextBlock Text="Снимков для отката" FontSize="12" Foreground="#8B93A1"/>
         <TextBlock x:Name="HomeSnaps" FontSize="24" FontWeight="SemiBold" Margin="0,4,0,0"/>
        </StackPanel>
       </Button>
@@ -241,12 +242,11 @@ $Xaml = @'
         <TextBlock Text="Свободно на системном диске" FontSize="12" Foreground="#8B93A1"/>
         <TextBlock x:Name="HomeDisk" FontSize="22" FontWeight="SemiBold" Margin="0,4,0,0"/>
         <ProgressBar x:Name="HomeDiskBar" Height="4" Margin="0,8,0,0" Foreground="#4F8CFF" Background="#232A35" BorderThickness="0"/>
-        <TextBlock x:Name="HomeSmart" FontSize="11" Foreground="#8B93A1" Margin="0,6,0,0" TextTrimming="CharacterEllipsis"/>
        </StackPanel>
       </Button>
       <Button Style="{StaticResource Tile}" Tag="startup" ToolTip="Открыть автозагрузку">
        <StackPanel>
-        <TextBlock Text="В автозагрузке сейчас" FontSize="12" Foreground="#8B93A1"/>
+        <TextBlock Text="Программ в автозагрузке" FontSize="12" Foreground="#8B93A1"/>
         <TextBlock x:Name="HomeStartup" FontSize="22" FontWeight="SemiBold" Margin="0,4,0,0"/>
        </StackPanel>
       </Button>
@@ -322,10 +322,10 @@ $Xaml = @'
       <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
       <StackPanel>
        <TextBlock x:Name="Heading" Text="Все настройки" FontSize="26" FontWeight="SemiBold"/>
-       <TextBlock x:Name="SubHeading" Foreground="#8B93A1" FontSize="13" Margin="0,4,0,0"/>
+       <TextBlock x:Name="SubHeading" Foreground="#8B93A1" FontSize="13" Margin="0,4,16,0" TextWrapping="Wrap"/>
       </StackPanel>
       <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
-       <Button x:Name="BtnSafe" Content="Отметить зелёные" Style="{StaticResource Btn}" Margin="0,0,10,0"/>
+       <Button x:Name="BtnSafe" Content="Настроить зелёные" Style="{StaticResource Btn}" Margin="0,0,10,0" ToolTip="Перевести все видимые безопасные (зелёные) пункты в рекомендуемое состояние"/>
        <Grid Width="220">
         <TextBox x:Name="Search" Style="{StaticResource Search}"/>
         <TextBlock Text="&#xE721;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" Foreground="#6B7380" FontSize="13" Margin="12,0,0,0" VerticalAlignment="Center" IsHitTestVisible="False"/>
@@ -336,9 +336,10 @@ $Xaml = @'
      <Grid Margin="0,14,0,0">
       <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
       <StackPanel Orientation="Horizontal">
-       <ToggleButton x:Name="ChipPending" Content="Не применено" Style="{StaticResource Chip}" Margin="0,0,8,0"/>
+       <ToggleButton x:Name="ChipPending" Content="Не настроено" Style="{StaticResource Chip}" Margin="0,0,8,0"/>
        <ToggleButton x:Name="ChipSafe" Content="Без потерь" Style="{StaticResource Chip}" Margin="0,0,8,0"/>
        <ToggleButton x:Name="ChipReboot" Content="С перезагрузкой" Style="{StaticResource Chip}"/>
+       <ToggleButton x:Name="ChipExpert" Content="Сложные и системные" Style="{StaticResource Chip}" Margin="8,0,0,0" ToolTip="Показать тонкие системные настройки для опытных пользователей"/>
       </StackPanel>
       <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
        <Ellipse Width="8" Height="8" Fill="#3FB950"/><TextBlock Text="без потерь" Foreground="#8B93A1" FontSize="12" Margin="6,0,12,0"/>
@@ -407,6 +408,7 @@ $Xaml = @'
        <ProgressBar x:Name="CleanBar" Height="3" Margin="0,6,0,0" Visibility="Collapsed" Foreground="#4F8CFF" Background="#232A35" BorderThickness="0" Maximum="100"/>
       </StackPanel>
       <StackPanel Grid.Column="1" Orientation="Horizontal">
+       <Button x:Name="BtnCleanSafe" Content="Только безопасные" Style="{StaticResource Btn}" Margin="0,0,8,0" ToolTip="Отметить только зелёные пункты, которые точно ничего не сломают"/>
        <Button x:Name="BtnSpace" Content="Что съело место?" Style="{StaticResource Btn}" Margin="0,0,8,0"/>
        <Button x:Name="BtnCleanMgr" Content="Очистка диска Windows" Style="{StaticResource Btn}" Margin="0,0,8,0"/>
        <Button x:Name="BtnRescan" Content="Пересчитать" Style="{StaticResource Btn}" Margin="0,0,8,0"/>
@@ -545,7 +547,7 @@ $Xaml = @'
      <StackPanel Grid.Column="1" Orientation="Horizontal">
       <Button x:Name="BtnReboot" Content="Перезагрузить" Style="{StaticResource Warn}" Margin="0,0,8,0" Visibility="Collapsed"/>
       <Button x:Name="BtnProfSave" Content="Сохранить профиль" Style="{StaticResource Btn}" Margin="0,0,8,0" ToolTip="Сохранить выбранные настройки в файл, чтобы применить их на другом ПК"/>
-      <Button x:Name="BtnProfLoad" Content="Загрузить профиль" Style="{StaticResource Btn}" Margin="0,0,8,0" ToolTip="Отметить настройки из файла профиля. Применяются они только после проверки"/>
+      <Button x:Name="BtnProfLoad" Content="Загрузить профиль" Style="{StaticResource Btn}" Margin="0,0,8,0" ToolTip="Загрузить настройки из файла профиля. Применяются они только после проверки"/>
       <Button x:Name="BtnReset" Content="Сбросить выбор" Style="{StaticResource Btn}" Margin="0,0,8,0"/>
       <Button x:Name="BtnApply" Content="Проверить и применить" Style="{StaticResource Primary}" IsEnabled="False"/>
      </StackPanel>
@@ -576,24 +578,23 @@ $Xaml = @'
 '@
 
 $CardXaml = @'
-<Border xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" CornerRadius="10" Margin="0,0,10,10" Background="#171B22" BorderBrush="#232831" BorderThickness="1">
+<Border xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" CornerRadius="8" Margin="0,0,8,8" Background="#171B22" BorderBrush="#232831" BorderThickness="1">
  <Grid>
-  <Grid.ColumnDefinitions><ColumnDefinition Width="5"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-  <Border Name="Stripe" CornerRadius="9,0,0,9"/>
-  <StackPanel Grid.Column="1" Margin="16,13,0,13">
+  <Grid.ColumnDefinitions><ColumnDefinition Width="4"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+  <Border Name="Stripe" CornerRadius="7,0,0,7"/>
+  <StackPanel Grid.Column="1" Margin="12,9,0,9">
    <WrapPanel>
-    <TextBlock Name="T" FontSize="15" FontWeight="SemiBold" Foreground="#E6E8EB" Margin="0,0,10,0" VerticalAlignment="Center"/>
+    <TextBlock Name="T" FontSize="13.5" FontWeight="SemiBold" Foreground="#E6E8EB" Margin="0,0,10,0" VerticalAlignment="Center"/>
     <Border Name="Boot" CornerRadius="9" Padding="8,1" Background="#1F2638" VerticalAlignment="Center" Visibility="Collapsed"><TextBlock Text="перезагрузка" FontSize="11" Foreground="#9DB4FF"/></Border>
    </WrapPanel>
-   <TextBlock Name="Sh" TextWrapping="Wrap" Foreground="#AEB4BF" FontSize="13" Margin="0,4,0,0"/>
-   <TextBlock Name="W" TextWrapping="Wrap" FontSize="13" Margin="0,4,0,0" Visibility="Collapsed"/>
-   <TextBlock Name="D" TextWrapping="Wrap" Foreground="#8B93A1" FontSize="13" Margin="0,8,0,0" Visibility="Collapsed"/>
-   <StackPanel Orientation="Horizontal" Margin="0,8,0,0">
-    <TextBlock Name="S" FontSize="12" VerticalAlignment="Center"/>
-    <Button Name="More" Content="Подробнее ▾" Margin="14,0,0,0" VerticalAlignment="Center"/>
+   <TextBlock Name="Sh" TextWrapping="Wrap" Foreground="#AEB4BF" FontSize="12" Margin="0,3,0,0"/>
+   <TextBlock Name="W" TextWrapping="Wrap" FontSize="11.5" Margin="0,3,0,0" Visibility="Collapsed"/>
+   <StackPanel Orientation="Horizontal" Margin="0,5,0,0">
+    <TextBlock Name="S" FontSize="11" VerticalAlignment="Center"/>
+    <Button Name="More" Content="Подробнее ▾" FontSize="11" Margin="14,0,0,0" VerticalAlignment="Center"/>
    </StackPanel>
   </StackPanel>
-  <CheckBox Name="C" Grid.Column="2" VerticalAlignment="Center" Margin="20,0,18,0"/>
+  <CheckBox Name="C" Grid.Column="2" VerticalAlignment="Center" Margin="14,0,14,0"/>
  </Grid>
 </Border>
 '@
@@ -601,7 +602,9 @@ $HeaderXaml = @'
 <Grid xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" Margin="2,18,4,10">
  <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
  <TextBlock Name="L" FontSize="11" FontWeight="SemiBold" Foreground="#6B7380" VerticalAlignment="Center"/>
- <Button Name="All" Grid.Column="1" Content="Отметить всё в разделе"/>
+ <StackPanel Name="RightBtns" Grid.Column="1" Orientation="Horizontal">
+  <Button Name="All" Content="Отключить всё в разделе"/>
+ </StackPanel>
 </Grid>
 '@
 $NavXaml = @'
@@ -647,11 +650,11 @@ $HistXaml = @'
 '@
 
 $script:Win = [Windows.Markup.XamlReader]::Parse($Xaml)
-foreach ($n in 'Nav', 'SysInfo', 'BtnLog', 'HomeView', 'HomeCount', 'HomeBar', 'HomeApps', 'HomeSnaps', 'HomePlan', 'HomeDisk', 'HomeDiskBar', 'HomeSmart', 'HomeStartup', 'HomeGpu', 'RebootBanner', 'BtnReboot2', 'UpdateBanner', 'UpdateText', 'BtnUpdate', 'DiagBanner', 'DiagList', 'BtnStart', 'BtnManual',
+foreach ($n in 'Nav', 'SysInfo', 'BtnLog', 'HomeView', 'HomeCount', 'HomeBar', 'HomeApps', 'HomeSnaps', 'HomePlan', 'HomeDisk', 'HomeDiskBar', 'HomeStartup', 'HomeGpu', 'RebootBanner', 'BtnReboot2', 'UpdateBanner', 'UpdateText', 'BtnUpdate', 'DiagBanner', 'DiagList', 'BtnStart', 'BtnManual', 'BtnHomeClean',
                'WizardView', 'WizList', 'WizCount', 'WizBack', 'WizNext', 'ListView', 'Heading', 'SubHeading', 'BtnSafe', 'PresetGame', 'PresetPriv', 'PresetLaptop', 'BtnResetWin', 'Search', 'SearchHint',
-               'ChipPending', 'ChipSafe', 'ChipReboot', 'List', 'HistoryView', 'HistSub', 'HistList', 'BtnHistClear', 'Loading', 'Footer', 'Status', 'BtnReboot', 'BtnReset', 'BtnApply',
+               'ChipPending', 'ChipSafe', 'ChipReboot', 'ChipExpert', 'List', 'HistoryView', 'HistSub', 'HistList', 'BtnHistClear', 'Loading', 'Footer', 'Status', 'BtnReboot', 'BtnReset', 'BtnApply',
                'Overlay', 'OvTitle', 'OvSub', 'OvBody', 'OvProgress', 'OvLeft', 'OvButtons',
-               'CleanView', 'CleanTotal', 'CleanDisk', 'CleanList', 'LeftoverList', 'DevList', 'CleanStatus', 'BtnSpace', 'BtnCleanMgr', 'BtnRescan', 'BtnClean',
+               'CleanView', 'CleanTotal', 'CleanDisk', 'CleanList', 'LeftoverList', 'DevList', 'CleanStatus', 'BtnCleanSafe', 'BtnSpace', 'BtnCleanMgr', 'BtnRescan', 'BtnClean',
                'StartupView', 'SuSummary', 'SuList', 'SuStatus', 'BtnSuRescan', 'BtnSuApply', 'SuSearch', 'SuSearchHint',
                'UninstallView', 'UnSearch', 'UnSearchHint', 'BtnUnMode', 'BtnUnSort', 'UnList', 'UnStatus', 'BtnUnRescan',
                'DriversView', 'DrvList', 'DrvStatus', 'BtnWuDrivers', 'BtnDevMgr', 'BtnDrvRescan', 'AppsView', 'AppsList', 'FixView', 'FixList', 'BtnProfSave', 'BtnProfLoad', 'Busy', 'BusyText', 'BusyBar', 'CleanBar', 'BtnReport') {
@@ -749,12 +752,25 @@ function Write-Log([string]$m) {
     $script:Status.Text = $m
     if ($script:Overlay.Visibility -eq 'Visible' -and $script:OvProgress.Visibility -eq 'Visible') { $script:OvSub.Text = $m }
 }
-function Test-Pending($it) { $it.Toggle -and $it.Toggle.IsEnabled -and ([bool]$it.Toggle.IsChecked -ne ($it.State -eq 'on')) }
+function Get-ToggleForApply($it, [bool]$apply) {
+    if ($it.Enables) { $apply } else { -not $apply }
+}
+function Get-WantApply($it) {
+    if (-not $it.Toggle) { return ($it.State -eq 'on') }
+    $chk = [bool]$it.Toggle.IsChecked
+    if ($it.Enables) { $chk } else { -not $chk }
+}
+function Test-Pending($it) { $it.Toggle -and $it.Toggle.IsEnabled -and ((Get-WantApply $it) -ne ($it.State -eq 'on')) }
 function Get-Verb($it, [switch]$Done) {
-    # «применить», а не «включить»: многие твики как раз отключают функцию Windows
+    $want = Get-WantApply $it
     if ($it.Appx) { $(if ($Done) { 'удалено' } else { 'удалить' }) }
-    elseif ($it.Toggle.IsChecked) { $(if ($Done) { 'применено' } else { 'применить' }) }
-    else { $(if ($Done) { 'возвращено как в Windows' } else { 'вернуть как в Windows' }) }
+    elseif ($it.Enables) {
+        if ($want) { $(if ($Done) { 'включено' } else { 'включить' }) }
+        else { $(if ($Done) { 'отключено (как в Windows)' } else { 'отключить (как в Windows)' }) }
+    } else {
+        if ($want) { $(if ($Done) { 'отключено' } else { 'отключить' }) }
+        else { $(if ($Done) { 'включено (как в Windows)' } else { 'включить (как в Windows)' }) }
+    }
 }
 
 #region Reboot flag (cleared by an actual reboot)
@@ -813,5 +829,56 @@ function Add-OvButton([string]$text, [scriptblock]$action, $param, [string]$styl
     $b.Content = $text; $b.Style = $script:Styles[$style]; $b.Margin = '8,0,0,0'; $b.Tag = @{ A = $action; P = $param }
     $b.Add_Click({ & $this.Tag.A $this.Tag.P })
     [void]$script:OvButtons.Children.Add($b)
+}
+#endregion
+
+#region Floating info popup (Подробнее ▾ поверх карточек без сдвига вёрстки)
+$InfoPopupXaml = @'
+<Popup xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+       AllowsTransparency="True" StaysOpen="False" Placement="Bottom" VerticalOffset="6" HorizontalOffset="-8" PopupAnimation="Fade">
+ <Border Margin="8" MaxWidth="380" Background="#1A202B" BorderBrush="#355899" BorderThickness="1" CornerRadius="10" Padding="14,11">
+  <Border.Effect><DropShadowEffect BlurRadius="14" ShadowDepth="4" Opacity="0.55" Color="#000000"/></Border.Effect>
+  <StackPanel>
+   <TextBlock Name="T" FontSize="12.5" FontWeight="SemiBold" Foreground="#E6E8EB" TextWrapping="Wrap"/>
+   <TextBlock Name="D" FontSize="12" Foreground="#C9CED6" TextWrapping="Wrap" Margin="0,5,0,0"/>
+   <TextBlock Name="W" FontSize="11.5" TextWrapping="Wrap" Margin="0,6,0,0" Visibility="Collapsed"/>
+  </StackPanel>
+ </Border>
+</Popup>
+'@
+$script:InfoPopup = New-Xaml $InfoPopupXaml
+$script:InfoPopupTitle = $script:InfoPopup.Child.FindName('T')
+$script:InfoPopupDesc  = $script:InfoPopup.Child.FindName('D')
+$script:InfoPopupWarn  = $script:InfoPopup.Child.FindName('W')
+$script:InfoPopupLastTarget = $null
+$script:InfoPopupClosedAt = 0
+$script:InfoPopup.Add_Closed({
+    $script:InfoPopupClosedAt = [Environment]::TickCount
+})
+function Hide-InfoPopup {
+    if ($script:InfoPopup -and $script:InfoPopup.IsOpen) { $script:InfoPopup.IsOpen = $false }
+}
+function Show-InfoPopup($target, [string]$title, [string]$desc, [string]$warn = $null, [string]$warnColor = '#E3B341') {
+    if (-not $desc -and -not $warn) { return }
+    # Если только что закрыли кликом по этой же кнопке — не открывать повторно
+    if ($script:InfoPopupLastTarget -eq $target -and ([Environment]::TickCount - $script:InfoPopupClosedAt) -lt 250) {
+        $script:InfoPopupLastTarget = $null
+        return
+    }
+    $script:InfoPopup.IsOpen = $false
+    $script:InfoPopupTitle.Text = $title
+    $script:InfoPopupTitle.Visibility = $(if ($title) { 'Visible' } else { 'Collapsed' })
+    $script:InfoPopupDesc.Text = $desc
+    $script:InfoPopupDesc.Visibility = $(if ($desc) { 'Visible' } else { 'Collapsed' })
+    if ($warn) {
+        $script:InfoPopupWarn.Text = "⚠  $warn"
+        $script:InfoPopupWarn.Foreground = Brush $warnColor
+        $script:InfoPopupWarn.Visibility = 'Visible'
+    } else {
+        $script:InfoPopupWarn.Visibility = 'Collapsed'
+    }
+    $script:InfoPopup.PlacementTarget = $target
+    $script:InfoPopupLastTarget = $target
+    $script:InfoPopup.IsOpen = $true
 }
 #endregion

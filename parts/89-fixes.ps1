@@ -213,7 +213,6 @@ $FixTileXaml = @'
     <Button Name="More" Content="Подробнее ▾" Margin="8,0,0,0" VerticalAlignment="Center"/>
    </WrapPanel>
    <TextBlock Name="T" FontSize="12.5" FontWeight="SemiBold" Foreground="#E6E8EB" TextWrapping="Wrap" Margin="0,1,0,0"/>
-   <TextBlock Name="D" FontSize="11" Foreground="#8B93A1" TextWrapping="Wrap" Margin="0,4,0,0" Visibility="Collapsed"/>
   </StackPanel>
   <StackPanel Name="Btns" Grid.Column="2" VerticalAlignment="Center" Margin="4,7,10,7"/>
  </Grid>
@@ -230,14 +229,15 @@ function Add-FixGroup([string]$text, [int]$cols = 2) {
 }
 function New-FixTile($grid, [string]$kind, [string]$title, [string]$desc, [string]$color) {
     $tile = New-Xaml $FixTileXaml
-    $tile.FindName('K').Text = $kind; $tile.FindName('T').Text = $title; $dTb = $tile.FindName('D'); $dTb.Text = $desc
+    $tile.FindName('K').Text = $kind; $tile.FindName('T').Text = $title
     $tile.FindName('Stripe').Background = Brush $color
-    $more = $tile.FindName('More'); $more.Style = $script:Styles.Link; $more.FontSize = 10.5; $more.Tag = $dTb
-    $more.Add_Click({
-        $open = $this.Tag.Visibility -ne 'Visible'
-        $this.Tag.Visibility = $(if ($open) { 'Visible' } else { 'Collapsed' })
-        $this.Content = $(if ($open) { 'Свернуть ▴' } else { 'Подробнее ▾' })
-    })
+    $more = $tile.FindName('More'); $more.Style = $script:Styles.Link; $more.FontSize = 10.5
+    if (-not $desc) {
+        $more.Visibility = 'Collapsed'
+    } else {
+        $more.Tag = @{ Title = $title; Desc = $desc }
+        $more.Add_Click({ Show-InfoPopup $this $this.Tag.Title $this.Tag.Desc })
+    }
     [void]$grid.Children.Add($tile)
     $tile
 }

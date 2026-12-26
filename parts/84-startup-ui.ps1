@@ -63,7 +63,11 @@ function Build-Startup {
         $card.FindName('Stripe').Background = Brush $(if ($it.Missing) { '#F85149' } elseif ($it.OknoTuneOff) { '#6B7380' } elseif ($it.TmOff) { '#D29922' } else { '#3FB950' })
         if ($it.Missing) { $card.FindName('MissBadge').Visibility = 'Visible' }
         $openBtn = $card.FindName('OpenBtn')
-        if ($it.ExePath -and (Test-Path -LiteralPath $it.ExePath)) {
+        $exeOk = $false
+        if ($it.ExePath -and -not $it.Missing) {
+            $exeOk = try { Test-Path -LiteralPath $it.ExePath -ErrorAction SilentlyContinue } catch { $false }
+        }
+        if ($exeOk) {
             $openBtn.Style = $script:Styles.Btn; $openBtn.Padding = '7,4'; $openBtn.FontSize = 12
             $openBtn.Tag = $it.ExePath; $openBtn.Visibility = 'Visible'
             $openBtn.Add_Click({ Start-Process explorer.exe -ArgumentList "/select,`"$($this.Tag)`"" })

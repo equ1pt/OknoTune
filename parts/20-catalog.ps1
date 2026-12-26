@@ -8,7 +8,7 @@ function SvcV($s, $v, $d) { @{ S = $s; V = $v; D = $d } }
 function Add-Tweak([hashtable]$h) {
     $script:AllItems.Add([pscustomobject]@{
         Id = $h.Id; Cat = $h.Cat; Title = $h.Title; Short = $h.Short; Desc = $h.Desc; Warn = $h.Warn
-        Impact = $(if ($h.Impact) { $h.Impact } else { 'none' }); Auto = $(if ($h.ContainsKey('Auto')) { [bool]$h.Auto } else { $true }); Reboot = [bool]$h.Reboot
+        Impact = $(if ($h.Impact) { $h.Impact } else { 'none' }); Auto = $(if ($h.ContainsKey('Auto')) { [bool]$h.Auto } else { $true }); Reboot = [bool]$h.Reboot; Expert = [bool]$h.Expert; Enables = [bool]$h.Enables
         Reg = (AsArray $h.Reg); Svc = (AsArray $h.Svc); Task = (AsArray $h.Task); Feature = (AsArray $h.Feature); Appx = $h.Appx
         Check = $h.Check; On = $h.On; Off = $h.Off; Save = $h.Save; Load = $h.Load; Avail = $h.Avail
         State = 'off'; Card = $null; Toggle = $null; StatusTb = $null
@@ -29,7 +29,7 @@ $PcieSet = 'ee12f906-d277-404b-b6da-e5fa1a576df5'
 $NicClass = 'HKLM:\SYSTEM\CurrentControlSet\Control\Class\{4d36e972-e325-11ce-bfc1-08002be10318}'
 
 # --- Приватность
-Add-Tweak @{ Id = 'telemetry'; Cat = 'Приватность'; Title = 'Телеметрия на минимум'; Short = 'Меньше данных уходит в Microsoft'
+Add-Tweak @{ Id = 'telemetry'; Cat = 'Приватность'; Title = 'Сбор данных Windows (телеметрия)'; Short = 'Меньше данных уходит в Microsoft'
     Desc = 'Уровень диагностических данных — минимально возможный для вашей редакции Windows (на Home/Pro — базовый), отключены службы DiagTrack, WAP Push и сборщик диагностики. Обновления Windows работают как обычно.'
     Reg = (RegV "$Pol\DataCollection" AllowTelemetry 0 $null), (RegV "$Pol\DataCollection" AllowCommercialDataPipeline 0 $null)
     Svc = (SvcV DiagTrack Disabled Automatic), (SvcV dmwappushservice Disabled Manual), (SvcV diagnosticshub.standardcollector.service Disabled Manual) }
@@ -45,7 +45,7 @@ Add-Tweak @{ Id = 'wer'; Cat = 'Приватность'; Title = 'Отчёты �
     Reg = (RegV "$Pol\Windows Error Reporting" Disabled 1 $null)
     Svc = (SvcV WerSvc Disabled Manual)
     Task = '\Microsoft\Windows\Windows Error Reporting\QueueReporting' }
-Add-Tweak @{ Id = 'ceip'; Cat = 'Приватность'; Title = 'Программа улучшения качества (CEIP)'; Short = 'Без сбора статистики использования'
+Add-Tweak @{ Id = 'ceip'; Cat = 'Приватность'; Title = 'Отправка статистики использования (CEIP)'; Short = 'Без сбора статистики использования'
     Desc = 'Отключает сбор статистики использования и её задачи в планировщике.'
     Reg = (RegV 'HKLM:\SOFTWARE\Policies\Microsoft\SQMClient\Windows' CEIPEnable 0 $null)
     Task = '\Microsoft\Windows\Customer Experience Improvement Program\Consolidator', '\Microsoft\Windows\Customer Experience Improvement Program\UsbCeip', '\Microsoft\Windows\Customer Experience Improvement Program\KernelCeipTask' }
@@ -137,17 +137,17 @@ Add-Tweak @{ Id = 'family'; Cat = 'Приватность'; Title = 'Семей�
     Warn = 'Перестанут работать ограничения детского аккаунта Microsoft'
     Svc = (SvcV WpcMonSvc Disabled Manual)
     Task = '\Microsoft\Windows\Shell\FamilySafetyMonitor', '\Microsoft\Windows\Shell\FamilySafetyRefreshTask' }
-Add-Tweak @{ Id = 'edgetel'; Cat = 'Приватность'; Title = 'Телеметрия Edge'; Impact = 'minor'; Auto = $false; Short = 'Edge не отправляет статистику и не навязывает покупки'
+Add-Tweak @{ Id = 'edgetel'; Cat = 'Приватность'; Title = 'Телеметрия Edge'; Impact = 'minor'; Auto = $false; Expert = $true; Short = 'Edge не отправляет статистику и не навязывает покупки'
     Desc = 'Политики Edge: без телеметрии, отчётов о сайтах, персонализации, помощника покупок, рекомендаций и боковой панели Copilot.'
     Warn = 'В Edge появится надпись «Браузером управляет ваша организация»'
     Reg = 'MetricsReportingEnabled', 'SendSiteInfoToImproveServices', 'PersonalizationReportingEnabled', 'DiagnosticData', 'EdgeShoppingAssistantEnabled', 'ShowRecommendationsEnabled', 'HubsSidebarEnabled' |
           ForEach-Object { RegV 'HKLM:\SOFTWARE\Policies\Microsoft\Edge' $_ 0 $null } }
-Add-Tweak @{ Id = 'chrometel'; Cat = 'Приватность'; Title = 'Телеметрия Chrome'; Impact = 'minor'; Auto = $false; Short = 'Chrome не отправляет статистику'
+Add-Tweak @{ Id = 'chrometel'; Cat = 'Приватность'; Title = 'Телеметрия Chrome'; Impact = 'minor'; Auto = $false; Expert = $true; Short = 'Chrome не отправляет статистику'
     Desc = 'Политики Chrome: без отчётов об использовании, отчётов Chrome Cleanup и отзывов.'
     Warn = 'В Chrome появится надпись «Браузером управляет ваша организация»'
     Avail = { (Test-Path "$env:ProgramFiles\Google\Chrome\Application\chrome.exe") -or (Test-Path "${env:ProgramFiles(x86)}\Google\Chrome\Application\chrome.exe") }
     Reg = (RegV 'HKLM:\SOFTWARE\Policies\Google\Chrome' MetricsReportingEnabled 0 $null), (RegV 'HKLM:\SOFTWARE\Policies\Google\Chrome' ChromeCleanupReportingEnabled 0 $null), (RegV 'HKLM:\SOFTWARE\Policies\Google\Chrome' UserFeedbackAllowed 0 $null) }
-Add-Tweak @{ Id = 'firefoxtel'; Cat = 'Приватность'; Title = 'Телеметрия Firefox'; Impact = 'minor'; Auto = $false; Short = 'Firefox не отправляет статистику'
+Add-Tweak @{ Id = 'firefoxtel'; Cat = 'Приватность'; Title = 'Телеметрия Firefox'; Impact = 'minor'; Auto = $false; Expert = $true; Short = 'Firefox не отправляет статистику'
     Desc = 'Политики Firefox: без телеметрии и фонового агента браузера по умолчанию.'
     Warn = 'В настройках Firefox появится надпись «Браузером управляет ваша организация»'
     Avail = { Test-Path "$env:ProgramFiles\Mozilla Firefox\firefox.exe" }
@@ -185,24 +185,110 @@ Add-Tweak @{ Id = 'widgets'; Cat = 'Реклама'; Title = 'Виджеты и 
     Reg = (RegV 'HKLM:\SOFTWARE\Policies\Microsoft\Dsh' AllowNewsAndInterests 0 $null) }
 
 # --- Игры
-Add-Tweak @{ Id = 'gamedvr'; Cat = 'Игры'; Title = 'Фоновая запись Xbox Game Bar'; Impact = 'minor'; Reboot = $true; Short = 'Игры не записываются в фоне'
+$DiscordCfg = Join-Path $env:APPDATA 'discord\settings.json'
+function Set-DiscordHwAccel([bool]$enable) {
+    if (-not (Test-Path -LiteralPath $DiscordCfg)) { throw 'Файл настроек Discord не найден' }
+    $j = ConvertFrom-Json (Get-Content -LiteralPath $DiscordCfg -Raw -Encoding UTF8)
+    $j | Add-Member -MemberType NoteProperty -Name enableHardwareAcceleration -Value $enable -Force
+    [IO.File]::WriteAllText($DiscordCfg, (ConvertTo-Json $j -Depth 6), (New-Object Text.UTF8Encoding $false))
+}
+function Get-SteamLocalConfigs {
+    $sp = Get-RegRaw 'HKCU:\Software\Valve\Steam' 'SteamPath'
+    $dir = $(if ($sp -and $sp.Value) { $sp.Value -replace '/', '\' } else { "${env:ProgramFiles(x86)}\Steam" })
+    $ud = Join-Path $dir 'userdata'
+    if (-not (Test-Path -LiteralPath $ud)) { return @() }
+    $out = New-Object System.Collections.Generic.List[string]
+    foreach ($u in (Get-ChildItem -LiteralPath $ud -Directory -ErrorAction SilentlyContinue)) {
+        $f = Join-Path $u.FullName 'config\localconfig.vdf'
+        if (Test-Path -LiteralPath $f -ErrorAction SilentlyContinue) {
+            try {
+                $txt = [IO.File]::ReadAllText($f)
+                if ($txt -match '"EnableGameOverlay"\s+"[01]"') { $out.Add($f) }
+            } catch {}
+        }
+    }
+    $out.ToArray()
+}
+function Set-SteamOverlayFile([string]$path, [string]$val) {
+    if (-not (Test-Path -LiteralPath $path)) { return }
+    $txt = [IO.File]::ReadAllText($path)
+    $newTxt = [regex]::Replace($txt, '("EnableGameOverlay"\s+)"[01]"', "`$1`"$val`"")
+    [IO.File]::WriteAllText($path, $newTxt, (New-Object Text.UTF8Encoding $false))
+}
+Add-Tweak @{ Id = 'gamedvr'; Cat = 'Игры'; Title = 'Фоновая запись игр (Game Bar)'; Impact = 'minor'; Reboot = $true; Short = 'Windows не записывает экран в фоне, пока вы играете'
     Desc = 'Game Bar не записывает игровой процесс в фоне. На большинстве систем разницы в FPS нет; экономия ресурсов заметна на слабых ПК и при включённой записи. Сам Game Bar остаётся.'
     Warn = 'Не будет функции «Записать последние 30 секунд»'
     Reg = (RegV 'HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\GameDVR' AppCaptureEnabled 0 1), (RegV 'HKCU:\System\GameConfigStore' GameDVR_Enabled 0 1) }
+Add-Tweak @{ Id = 'gamebaroverlay'; Cat = 'Игры'; Title = 'Оверлей Xbox Game Bar'; Impact = 'minor'; Auto = $false
+    Short = 'Оверлей Win+G не всплывает поверх игр'
+    Desc = 'Отключает вызов оверлея Xbox Game Bar по кнопке геймпада и всплывающие подсказки при запуске игр. Игровой режим (Game Mode) остаётся включённым.'
+    Warn = 'Перестанет открываться оверлей Win+G. На двухчиповых Ryzen (7900X3D/7950X3D/9950X3D) лучше оставить включённым — он помогает распределять ядра'
+    Reg = (RegV 'HKCU:\Software\Microsoft\GameBar' UseNexusForGameBarEnabled 0 1),
+          (RegV 'HKCU:\Software\Microsoft\GameBar' ShowStartupPanel 0 1) }
+Add-Tweak @{ Id = 'discordhwaccel'; Cat = 'Игры'; Title = 'Аппаратное ускорение Discord'; Impact = 'minor'; Auto = $false
+    Short = 'Discord не конкурирует с играми за видеокарту'
+    Desc = 'Отключает аппаратное ускорение в настройках Discord (settings.json). Часто убирает микрофризы и просадки кадров в играх, когда Discord открыт в фоне или на втором мониторе.'
+    Warn = 'Закройте Discord перед применением. Интерфейс Discord станет чуть менее плавным'
+    Avail = { try { Test-Path -LiteralPath $DiscordCfg -ErrorAction SilentlyContinue } catch { $false } }
+    Check = {
+        try {
+            $j = ConvertFrom-Json (Get-Content -LiteralPath $DiscordCfg -Raw -Encoding UTF8)
+            ($null -ne $j.PSObject.Properties['enableHardwareAcceleration']) -and (-not [bool]$j.enableHardwareAcceleration)
+        } catch { $false }
+    }
+    Save = {
+        try {
+            $j = ConvertFrom-Json (Get-Content -LiteralPath $DiscordCfg -Raw -Encoding UTF8)
+            if ($null -ne $j.PSObject.Properties['enableHardwareAcceleration']) { [bool]$j.enableHardwareAcceleration } else { $true }
+        } catch { $true }
+    }
+    Load = { param($v) Set-DiscordHwAccel ([bool]$v) }
+    On = { Set-DiscordHwAccel $false }
+    Off = { Set-DiscordHwAccel $true } }
+Add-Tweak @{ Id = 'steamoverlay'; Cat = 'Игры'; Title = 'Оверлей Steam в играх'; Impact = 'minor'; Auto = $false
+    Short = 'Steam не внедряет оверлей Shift+Tab в игры'
+    Desc = 'Отключает внутриигровой оверлей Steam в профилях (localconfig.vdf). Освобождает часть памяти и убирает лишний хук в графическом выводе игр.'
+    Warn = 'Закройте Steam перед применением. В играх перестанет открываться меню Shift+Tab (сами игры и приглашения в окне Steam работают)'
+    Avail = { @(Get-SteamLocalConfigs).Count -gt 0 }
+    Check = {
+        $files = @(Get-SteamLocalConfigs)
+        if (-not $files.Count) { return $false }
+        foreach ($f in $files) {
+            if (([IO.File]::ReadAllText($f)) -notmatch '"EnableGameOverlay"\s+"0"') { return $false }
+        }
+        $true
+    }
+    Save = {
+        $saved = New-Object System.Collections.Generic.List[object]
+        foreach ($f in @(Get-SteamLocalConfigs)) {
+            $m = [regex]::Match(([IO.File]::ReadAllText($f)), '"EnableGameOverlay"\s+"([01])"')
+            if ($m.Success) { $saved.Add([pscustomobject]@{ Path = $f; Val = $m.Groups[1].Value }) }
+        }
+        $saved.ToArray()
+    }
+    Load = { param($items) foreach ($x in @($items)) { if ($x.Path -and $x.Val) { Set-SteamOverlayFile $x.Path $x.Val } } }
+    On = { foreach ($f in @(Get-SteamLocalConfigs)) { Set-SteamOverlayFile $f '0' } }
+    Off = { foreach ($f in @(Get-SteamLocalConfigs)) { Set-SteamOverlayFile $f '1' } } }
+Add-Tweak @{ Id = 'mpodisable'; Cat = 'Игры'; Title = 'MPO (Multi-Plane Overlay)'; Impact = 'minor'; Auto = $false; Reboot = $true; Expert = $true
+    Short = 'Лечит мерцание, чёрные экраны и микрофризы на части систем'
+    Desc = 'Отключает композицию Multi-Plane Overlay в диспетчере окон Windows (OverlayTestMode=5 и OverlayMinFPS=0). Помогает при подтормаживаниях в играх с браузером/видео на втором мониторе.'
+    Warn = 'Отключайте только если есть мерцания или фризы; на части систем может чуть вырасти задержка в оконном режиме'
+    Reg = (RegV 'HKLM:\SOFTWARE\Microsoft\Windows\Dwm' OverlayTestMode 5 $null),
+          (RegV 'HKLM:\SOFTWARE\Microsoft\Windows\Dwm' OverlayMinFPS 0 $null) }
 Add-Tweak @{ Id = 'mouse'; Cat = 'Игры'; Title = 'Ускорение мыши'; Impact = 'minor'; Short = 'Точное прицеливание без ускорения'
     Desc = 'Отключает «Повышенную точность указателя»: курсор движется ровно на столько, на сколько вы двигаете мышь. На большинство современных игр с Raw Input не влияет; меняет поведение в Windows и старых играх.'
     Warn = 'Курсор поначалу будет ощущаться иначе'
     Reg = (RegV 'HKCU:\Control Panel\Mouse' MouseSpeed '0' '1' 'String'), (RegV 'HKCU:\Control Panel\Mouse' MouseThreshold1 '0' '6' 'String'), (RegV 'HKCU:\Control Panel\Mouse' MouseThreshold2 '0' '10' 'String') }
-Add-Tweak @{ Id = 'hags'; Cat = 'Игры'; Title = 'Аппаратное планирование GPU (HAGS)'; Impact = 'minor'; Reboot = $true; Short = 'Нужно для DLSS Frame Generation; в отдельных играх плавнее'
+Add-Tweak @{ Id = 'hags'; Cat = 'Игры'; Title = 'Аппаратное планирование GPU (HAGS)'; Impact = 'minor'; Reboot = $true; Enables = $true; Short = 'Нужно для DLSS Frame Generation; в отдельных играх плавнее'
     Desc = 'Видеокарта сама управляет своей памятью. Обязательно для DLSS Frame Generation; влияние на плавность зависит от конкретной игры.'
     Warn = 'На старых видеокартах и драйверах возможны подтормаживания'
     Reg = (RegV 'HKLM:\SYSTEM\CurrentControlSet\Control\GraphicsDrivers' HwSchMode 2 1) }
-Add-Tweak @{ Id = 'mmcss'; Cat = 'Игры'; Title = 'Приоритет мультимедиа (MMCSS)'; Impact = 'minor'; Auto = $false; Short = 'Приоритет для мультимедиа-программ (MMCSS)'
+Add-Tweak @{ Id = 'mmcss'; Cat = 'Игры'; Title = 'Приоритет мультимедиа (MMCSS)'; Impact = 'minor'; Auto = $false; Expert = $true; Enables = $true; Short = 'Приоритет для мультимедиа-программ (MMCSS)'
     Desc = 'Настраивает профиль планировщика мультимедиа MMCSS и снимает сетевой троттлинг. Современные игры не регистрируются в MMCSS, эффект касается аудио- и видеопрограмм.'
     Warn = 'Фоновые задачи получат чуть меньше ресурсов'
     Reg = (RegV $MM NetworkThrottlingIndex 4294967295 10), (RegV $MM SystemResponsiveness 10 20),
           (RegV "$MM\Tasks\Games" Priority 6 2), (RegV "$MM\Tasks\Games" 'Scheduling Category' 'High' 'Medium' 'String'), (RegV "$MM\Tasks\Games" 'SFIO Priority' 'High' 'Normal' 'String') }
-Add-Tweak @{ Id = 'powerplan'; Cat = 'Игры'; Title = 'Максимальная производительность'; Impact = 'minor'; Short = 'Стабильнее частоты CPU — чуть ровнее кадры'
+Add-Tweak @{ Id = 'powerplan'; Cat = 'Игры'; Title = 'Максимальная производительность'; Impact = 'minor'; Enables = $true; Short = 'Стабильнее частоты CPU — чуть ровнее кадры'
     Desc = 'Включает план питания «Максимальная производительность» (если его нет, создаёт). Отмена возвращает прежний план.'
     Warn = 'Выше энергопотребление и нагрев'
     Check = { "$(powercfg /getactivescheme)" -match $FastPlanRx }
@@ -216,11 +302,11 @@ Add-Tweak @{ Id = 'powerplan'; Cat = 'Игры'; Title = 'Максимальна
         powercfg /setactive $g | Out-Null
     }
     Off = { powercfg /setactive 381b4222-f694-41f0-9685-ff5bb260df2e | Out-Null } }
-Add-Tweak @{ Id = 'powerthrottle'; Cat = 'Игры'; Title = 'Ограничение фоновых программ (Power Throttling)'; Impact = 'minor'; Reboot = $true; Short = 'Windows не притормаживает программы в фоне'
+Add-Tweak @{ Id = 'powerthrottle'; Cat = 'Игры'; Title = 'Ограничение фоновых программ (Power Throttling)'; Impact = 'minor'; Reboot = $true; Expert = $true; Short = 'Windows не притормаживает программы в фоне'
     Desc = 'Программы в фоне (стримы, сборка, рендер) не переводятся в энергосберегающий режим. Имеет смысл на настольном ПК.'
     Warn = 'Выше энергопотребление'
     Reg = (RegV 'HKLM:\SYSTEM\CurrentControlSet\Control\Power\PowerThrottling' PowerThrottlingOff 1 $null) }
-Add-Tweak @{ Id = 'usbsuspend'; Cat = 'Игры'; Title = 'Отключение USB для экономии энергии'; Impact = 'minor'; Short = 'Мышь, гарнитура и геймпад не «засыпают»'
+Add-Tweak @{ Id = 'usbsuspend'; Cat = 'Игры'; Title = 'Энергосбережение USB-портов'; Impact = 'minor'; Short = 'Мышь, гарнитура и геймпад не «засыпают»'
     Desc = 'Запрещает Windows выключать USB-порты для экономии энергии (в текущем плане питания, при питании от сети). Лечит пропадание USB-устройств.'
     Warn = 'Чуть выше энергопотребление'
     Check = { "$(powercfg /q SCHEME_CURRENT $UsbSub $UsbSet)" -match '(Current AC Power Setting Index|от сети):\s*0x0+\b' }
@@ -230,19 +316,19 @@ Add-Tweak @{ Id = 'xboxsvc'; Cat = 'Игры'; Title = 'Службы Xbox Live';
     Desc = 'Отключает службы входа в Xbox Live, сохранений и сети Xbox.'
     Warn = 'Игры из Xbox, Game Pass и Microsoft Store перестанут запускаться и сохраняться в облако'
     Svc = (SvcV XblAuthManager Disabled Manual), (SvcV XblGameSave Disabled Manual), (SvcV XboxNetApiSvc Disabled Manual) }
-Add-Tweak @{ Id = 'hvci'; Cat = 'Игры'; Title = 'Целостность памяти (изоляция ядра)'; Impact = 'breaks'; Auto = $false; Reboot = $true
+Add-Tweak @{ Id = 'hvci'; Cat = 'Игры'; Title = 'Целостность памяти (изоляция ядра)'; Impact = 'breaks'; Auto = $false; Reboot = $true; Expert = $true
     Short = 'До 5–10% FPS в процессорозависимых играх'
     Desc = 'Отключает проверку кода ядра через гипервизор (Memory Integrity). Прибавка заметна в процессорозависимых сценах, особенно на старых CPU без MBEC.'
-    Warn = 'Снижает защиту от атак на ядро. Не включайте без понимания риска'
+    Warn = 'Снижает защиту от атак на ядро. Не отключайте без понимания риска'
     Reg = (RegV 'HKLM:\SYSTEM\CurrentControlSet\Control\DeviceGuard\Scenarios\HypervisorEnforcedCodeIntegrity' Enabled 0 1) }
-Add-Tweak @{ Id = 'vbs'; Cat = 'Игры'; Title = 'Виртуализация безопасности (VBS)'; Impact = 'breaks'; Auto = $false; Reboot = $true
-    Short = 'Полностью отключает VBS: до +5–10% FPS в CPU-зависимых играх'
+Add-Tweak @{ Id = 'vbs'; Cat = 'Игры'; Title = 'Виртуализация безопасности (VBS)'; Impact = 'breaks'; Auto = $false; Reboot = $true; Expert = $true
+    Short = 'До +5–10% FPS в CPU-зависимых играх'
     Desc = 'Отключает Virtualization-Based Security и изоляцию ядра целиком. По замерам даёт до 5–10% FPS в процессорозависимых играх.'
     Warn = 'Снижает защиту ядра; несовместимо с WSL2, Docker и Windows Sandbox'
     Reg = (RegV 'HKLM:\SYSTEM\CurrentControlSet\Control\DeviceGuard' EnableVirtualizationBasedSecurity 0 1),
           (RegV 'HKLM:\SYSTEM\CurrentControlSet\Control\DeviceGuard' RequirePlatformSecurityFeatures 0 $null),
           (RegV 'HKLM:\SYSTEM\CurrentControlSet\Control\DeviceGuard\Scenarios\HypervisorEnforcedCodeIntegrity' Enabled 0 1) }
-Add-Tweak @{ Id = 'windowedopt'; Cat = 'Игры'; Title = 'Оптимизации для игр в окне'; Short = 'Ниже задержка вывода в оконном режиме (DXGI Flip Model)'
+Add-Tweak @{ Id = 'windowedopt'; Cat = 'Игры'; Title = 'Оптимизации для игр в окне'; Enables = $true; Short = 'Ниже задержка вывода в оконном режиме (DXGI Flip Model)'
     Desc = 'Включает оптимизацию игр в оконном режиме и «без рамки» (DXGI Flip Model) в Windows 11, снижая задержку вывода на 1–2 кадра.'
     Avail = { [Environment]::OSVersion.Version.Build -ge 22621 }
     Check = { $v = Get-RegRaw $DxKey 'DirectXUserGlobalSettings'; [bool]($v -and ($v.Value -match '(?:^|;)SwapEffectUpgradeEnable=1(?:;|$)')) }
@@ -260,7 +346,7 @@ Add-Tweak @{ Id = 'windowedopt'; Cat = 'Игры'; Title = 'Оптимизаци
         $parts = @($v.Value -split ';' | Where-Object { $_ -and $_ -notmatch '^SwapEffectUpgradeEnable=' })
         if ($parts.Count) { Set-Reg $DxKey 'DirectXUserGlobalSettings' (($parts -join ';') + ';') 'String' } else { Remove-Reg $DxKey 'DirectXUserGlobalSettings' }
     } }
-Add-Tweak @{ Id = 'pcieaspm'; Cat = 'Игры'; Title = 'Энергосбережение PCI Express (ASPM)'; Impact = 'minor'; Auto = $false
+Add-Tweak @{ Id = 'pcieaspm'; Cat = 'Игры'; Title = 'Энергосбережение PCI Express (ASPM)'; Impact = 'minor'; Auto = $false; Expert = $true
     Short = 'Убирает микрофризы от засыпания SSD, видеокарты и сети'
     Desc = 'Отключает управление питанием состояния связи PCI Express (при питании от сети), чтобы NVMe SSD и видеокарта не тратили время на выход из сна.'
     Warn = 'Чуть выше энергопотребление в простое (актуально для настольного ПК)'
@@ -269,7 +355,7 @@ Add-Tweak @{ Id = 'pcieaspm'; Cat = 'Игры'; Title = 'Энергосбере�
     Load = { param($idx) powercfg /setacvalueindex SCHEME_CURRENT $PcieSub $PcieSet $idx | Out-Null; powercfg /setactive SCHEME_CURRENT | Out-Null }
     On = { powercfg /setacvalueindex SCHEME_CURRENT $PcieSub $PcieSet 0 | Out-Null; powercfg /setactive SCHEME_CURRENT | Out-Null }
     Off = { powercfg /setacvalueindex SCHEME_CURRENT $PcieSub $PcieSet 2 | Out-Null; powercfg /setactive SCHEME_CURRENT | Out-Null } }
-Add-Tweak @{ Id = 'nicpower'; Cat = 'Игры'; Title = 'Энергосбережение сетевой карты (Ethernet)'; Impact = 'minor'; Auto = $false
+Add-Tweak @{ Id = 'nicpower'; Cat = 'Игры'; Title = 'Энергосбережение сетевой карты (Ethernet)'; Impact = 'minor'; Auto = $false; Expert = $true
     Short = 'Сетевой адаптер не засыпает — стабильнее пинг'
     Desc = 'Отключает перевод проводного сетевого адаптера в энергосберегающий режим (PnP и Energy Efficient Ethernet).'
     Warn = 'Чуть выше энергопотребление проводного адаптера'
@@ -278,17 +364,47 @@ Add-Tweak @{ Id = 'nicpower'; Cat = 'Игры'; Title = 'Энергосбере�
         $nics = @(Get-NetAdapter -Physical -ErrorAction SilentlyContinue | Where-Object { $_.Status -eq 'Up' -and $_.MediaType -eq '802.3' })
         if (-not $nics.Count) { return $false }
         foreach ($a in $nics) {
-            $sub = Get-ChildItem $NicClass -ErrorAction SilentlyContinue | Where-Object { (Get-RegRaw $_.PSPath 'NetCfgInstanceId').Value -eq $a.InterfaceGuid } | Select-Object -First 1
+            $sub = Get-ChildItem $NicClass -ErrorAction SilentlyContinue | Where-Object { $id = Get-RegRaw "$NicClass\$($_.PSChildName)" 'NetCfgInstanceId'; $id -and $id.Value -eq $a.InterfaceGuid } | Select-Object -First 1
             if (-not $sub) { return $false }
-            $pnp = Get-RegRaw $sub.PSPath 'PnPCapabilities'
+            $pnp = Get-RegRaw "$NicClass\$($sub.PSChildName)" 'PnPCapabilities'
             if (-not $pnp -or $pnp.Value -ne '24') { return $false }
         }
         $true
     }
+    Save = {
+        $saved = New-Object System.Collections.Generic.List[object]
+        foreach ($a in @(Get-NetAdapter -Physical -ErrorAction SilentlyContinue | Where-Object { $_.Status -eq 'Up' -and $_.MediaType -eq '802.3' })) {
+            $sub = Get-ChildItem $NicClass -ErrorAction SilentlyContinue | Where-Object { $id = Get-RegRaw "$NicClass\$($_.PSChildName)" 'NetCfgInstanceId'; $id -and $id.Value -eq $a.InterfaceGuid } | Select-Object -First 1
+            $pnp = $(if ($sub) { Get-RegRaw "$NicClass\$($sub.PSChildName)" 'PnPCapabilities' } else { $null })
+            $eee = Get-NetAdapterAdvancedProperty -Name $a.Name -RegistryKeyword '*EEE' -ErrorAction SilentlyContinue
+            $saved.Add([pscustomobject]@{
+                Name = $a.Name
+                Sub = $(if ($sub) { "$NicClass\$($sub.PSChildName)" } else { $null })
+                PnpExists = [bool]$pnp
+                PnpVal = $(if ($pnp) { $pnp.Value } else { $null })
+                PnpKind = $(if ($pnp) { $pnp.Kind } else { $null })
+                HasEee = [bool]$eee
+                EeeVal = $(if ($eee) { "$($eee.RegistryValue)" } else { $null })
+            })
+        }
+        $saved.ToArray()
+    }
+    Load = {
+        param($items)
+        foreach ($x in @($items)) {
+            if ($x.Sub) {
+                if ($x.PnpExists) { Set-Reg $x.Sub 'PnPCapabilities' $x.PnpVal $x.PnpKind }
+                else { Remove-Reg $x.Sub 'PnPCapabilities' }
+            }
+            if ($x.HasEee -and $x.EeeVal) {
+                Set-NetAdapterAdvancedProperty -Name $x.Name -RegistryKeyword '*EEE' -RegistryValue $x.EeeVal -ErrorAction SilentlyContinue
+            }
+        }
+    }
     On = {
         foreach ($a in @(Get-NetAdapter -Physical -ErrorAction SilentlyContinue | Where-Object { $_.Status -eq 'Up' -and $_.MediaType -eq '802.3' })) {
-            $sub = Get-ChildItem $NicClass -ErrorAction SilentlyContinue | Where-Object { (Get-RegRaw $_.PSPath 'NetCfgInstanceId').Value -eq $a.InterfaceGuid } | Select-Object -First 1
-            if ($sub) { Set-Reg $sub.PSPath 'PnPCapabilities' 24 'DWord' }
+            $sub = Get-ChildItem $NicClass -ErrorAction SilentlyContinue | Where-Object { $id = Get-RegRaw "$NicClass\$($_.PSChildName)" 'NetCfgInstanceId'; $id -and $id.Value -eq $a.InterfaceGuid } | Select-Object -First 1
+            if ($sub) { Set-Reg "$NicClass\$($sub.PSChildName)" 'PnPCapabilities' 24 'DWord' }
             if (Get-NetAdapterAdvancedProperty -Name $a.Name -RegistryKeyword '*EEE' -ErrorAction SilentlyContinue) {
                 Set-NetAdapterAdvancedProperty -Name $a.Name -RegistryKeyword '*EEE' -RegistryValue 0 -ErrorAction SilentlyContinue
             }
@@ -296,8 +412,8 @@ Add-Tweak @{ Id = 'nicpower'; Cat = 'Игры'; Title = 'Энергосбере�
     }
     Off = {
         foreach ($a in @(Get-NetAdapter -Physical -ErrorAction SilentlyContinue | Where-Object { $_.Status -eq 'Up' -and $_.MediaType -eq '802.3' })) {
-            $sub = Get-ChildItem $NicClass -ErrorAction SilentlyContinue | Where-Object { (Get-RegRaw $_.PSPath 'NetCfgInstanceId').Value -eq $a.InterfaceGuid } | Select-Object -First 1
-            if ($sub) { Set-Reg $sub.PSPath 'PnPCapabilities' 0 'DWord' }
+            $sub = Get-ChildItem $NicClass -ErrorAction SilentlyContinue | Where-Object { $id = Get-RegRaw "$NicClass\$($_.PSChildName)" 'NetCfgInstanceId'; $id -and $id.Value -eq $a.InterfaceGuid } | Select-Object -First 1
+            if ($sub) { Set-Reg "$NicClass\$($sub.PSChildName)" 'PnPCapabilities' 0 'DWord' }
             if (Get-NetAdapterAdvancedProperty -Name $a.Name -RegistryKeyword '*EEE' -ErrorAction SilentlyContinue) {
                 Set-NetAdapterAdvancedProperty -Name $a.Name -RegistryKeyword '*EEE' -RegistryValue 1 -ErrorAction SilentlyContinue
             }
@@ -305,65 +421,70 @@ Add-Tweak @{ Id = 'nicpower'; Cat = 'Игры'; Title = 'Энергосбере�
     } }
 
 # --- Система
-Add-Tweak @{ Id = 'hiber'; Cat = 'Система'; Title = 'Быстрый запуск и гибернация'; Impact = 'minor'; Reboot = $true; Short = 'Полное выключение и несколько ГБ места на диске'
+Add-Tweak @{ Id = 'hiber'; Cat = 'Система'; Title = 'Быстрый запуск и файл гибернации'; Impact = 'minor'; Reboot = $true; Short = 'Освобождает несколько ГБ на диске и убирает глюки после выключения'
     Desc = 'Выключение становится полным, это лечит часть странных глюков после «сна». Удаляет файл гибернации.'
     Warn = 'Пропадёт режим гибернации, холодное включение станет дольше (заметно на HDD и старом железе, на NVMe — почти нет)'
     Reg = (RegV 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager\Power' HiberbootEnabled 0 1)
     Check = { (Get-RegRaw 'HKLM:\SYSTEM\CurrentControlSet\Control\Power' 'HibernateEnabled').Value -eq '0' }
     On = { powercfg /h off | Out-Null }; Off = { powercfg /h on | Out-Null } }
-Add-Tweak @{ Id = 'sysmain'; Cat = 'Система'; Title = 'SysMain (SuperFetch)'; Impact = 'minor'; Short = 'Меньше фоновой нагрузки на диск и память'
+Add-Tweak @{ Id = 'sysmain'; Cat = 'Система'; Title = 'Фоновая предзагрузка программ (SysMain)'; Impact = 'minor'; Short = 'Меньше лишней нагрузки на SSD'
     Desc = 'Служба предзагрузки программ в память. На SSD почти бесполезна.'
     Warn = 'На HDD программы будут запускаться медленнее'
     Svc = (SvcV SysMain Disabled Automatic) }
 Add-Tweak @{ Id = 'startupdelay'; Cat = 'Система'; Title = 'Задержка автозагрузки'; Short = 'Программы из автозагрузки стартуют сразу'
     Desc = 'Windows больше не придерживает запуск программ из автозагрузки на несколько секунд после входа.'
     Reg = (RegV 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\Serialize' StartupDelayInMSec 0 $null), (RegV 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\Serialize' WaitForIdleState 0 $null) }
-Add-Tweak @{ Id = 'lastaccess'; Cat = 'Система'; Title = 'Метка последнего доступа NTFS'; Auto = $false; Short = 'Меньше лишних записей на диск'
+Add-Tweak @{ Id = 'lastaccess'; Cat = 'Система'; Title = 'Метка последнего доступа NTFS'; Auto = $false; Expert = $true; Short = 'Меньше лишних записей на диск'
     Desc = 'На современных Windows обновление времени последнего доступа почти всегда уже отключено самой системой; твик фиксирует это явно. Заметной прибавки скорости не даёт.'
     Check = { (fsutil behavior query disablelastaccess) -match '=\s*[13]\b' }
     On = { fsutil behavior set disablelastaccess 1 | Out-Null }; Off = { fsutil behavior set disablelastaccess 2 | Out-Null } }
-Add-Tweak @{ Id = 'ntfs83'; Cat = 'Система'; Title = 'Короткие имена NTFS 8.3'; Impact = 'minor'; Auto = $false; Short = 'Быстрее создание и обход больших папок и кэшей'
+Add-Tweak @{ Id = 'ntfs83'; Cat = 'Система'; Title = 'Короткие имена NTFS 8.3'; Impact = 'minor'; Auto = $false; Expert = $true; Short = 'Быстрее создание и обход больших папок и кэшей'
     Desc = 'Отключает генерацию коротких DOS-имён (вида PROGRA~1) при создании новых файлов на NTFS. Ускоряет работу с крупными кэшами и проектами.'
     Warn = 'Очень старые 16-битные программы могут не увидеть новые длинные пути'
     Reg = (RegV 'HKLM:\SYSTEM\CurrentControlSet\Control\FileSystem' NtfsDisable8dot3NameCreation 1 2) }
-Add-Tweak @{ Id = 'memcomp'; Cat = 'Система'; Title = 'Сжатие памяти'; Impact = 'minor'; Reboot = $true; Short = 'Процессор не тратится на сжатие ОЗУ'
+Add-Tweak @{ Id = 'memcomp'; Cat = 'Система'; Title = 'Сжатие памяти'; Impact = 'minor'; Reboot = $true; Expert = $true; Short = 'Процессор не тратится на сжатие ОЗУ'
     Desc = 'При большом объёме памяти сжатие почти не нужно и только отнимает немного процессорного времени. Показывается при 24 ГБ ОЗУ и больше.'
     Warn = 'При нехватке памяти чаще будет использоваться файл подкачки'
     Avail = { (Get-CimInstance Win32_ComputerSystem).TotalPhysicalMemory -ge 24GB }
     Check = { -not (Get-MMAgent).MemoryCompression }
     On = { Disable-MMAgent -MemoryCompression }; Off = { Enable-MMAgent -MemoryCompression } }
-Add-Tweak @{ Id = 'reserved'; Cat = 'Система'; Title = 'Зарезервированное хранилище'; Impact = 'minor'; Short = 'Освобождает около 7 ГБ на системном диске'
+Add-Tweak @{ Id = 'reserved'; Cat = 'Система'; Title = 'Зарезервированное хранилище'; Impact = 'minor'; Expert = $true; Short = 'Освобождает около 7 ГБ на системном диске'
     Desc = 'Windows держит около 7 ГБ под установку обновлений. Отключение возвращает это место.'
     Warn = 'Крупное обновление может не установиться, если диск почти заполнен'
     Avail = { try { [void](Get-WindowsReservedStorageState -ErrorAction Stop); $true } catch { $false } }
     Check = { (Get-WindowsReservedStorageState).ReservedStorageState -eq 'Disabled' }
     On = { Set-WindowsReservedStorageState -State Disabled | Out-Null }; Off = { Set-WindowsReservedStorageState -State Enabled | Out-Null } }
-Add-Tweak @{ Id = 'bgapps'; Cat = 'Система'; Title = 'Фоновые приложения из Store'; Impact = 'minor'; Short = 'Приложения из Store не работают в фоне'
+Add-Tweak @{ Id = 'bgapps'; Cat = 'Система'; Title = 'Работа приложений из Store в фоне'; Impact = 'minor'; Short = 'Закрытые приложения не тратят память и заряд в фоне'
     Desc = 'Приложения из Microsoft Store не работают в фоне, когда закрыты.'
     Warn = 'Уведомления от приложений из Store могут приходить с задержкой'
     Reg = (RegV 'HKCU:\Software\Microsoft\Windows\CurrentVersion\BackgroundAccessApplications' GlobalUserDisabled 1 $null) }
 Add-Tweak @{ Id = 'edgebg'; Cat = 'Система'; Title = 'Edge в фоне'; Short = 'Edge не висит в памяти'
     Desc = 'Edge не запускается вместе с Windows и не остаётся работать после закрытия окна.'
     Reg = (RegV 'HKLM:\SOFTWARE\Policies\Microsoft\Edge' StartupBoostEnabled 0 $null), (RegV 'HKLM:\SOFTWARE\Policies\Microsoft\Edge' BackgroundModeEnabled 0 $null) }
+Add-Tweak @{ Id = 'chromebg'; Cat = 'Система'; Title = 'Chrome в фоне'; Impact = 'minor'; Auto = $false; Short = 'Chrome не висит в памяти после закрытия окон'
+    Desc = 'Запрещает Google Chrome оставаться работать в фоновом режиме после закрытия последнего окна (официальная политика BackgroundModeEnabled).'
+    Warn = 'В Chrome появится надпись «Браузером управляет ваша организация»'
+    Avail = { (Test-Path "$env:ProgramFiles\Google\Chrome\Application\chrome.exe") -or (Test-Path "${env:ProgramFiles(x86)}\Google\Chrome\Application\chrome.exe") -or (Test-Path "$env:LOCALAPPDATA\Google\Chrome\Application\chrome.exe") }
+    Reg = (RegV 'HKLM:\SOFTWARE\Policies\Google\Chrome' BackgroundModeEnabled 0 $null) }
 
 # --- Обновления
-Add-Tweak @{ Id = 'dosvc'; Cat = 'Обновления'; Title = 'Раздача обновлений другим ПК'; Short = 'Интернет не тратится на раздачу обновлений'
+Add-Tweak @{ Id = 'dosvc'; Cat = 'Обновления'; Title = 'Раздача обновлений другим ПК'; Short = 'Ваш интернет не тратится на отправку обновлений чужим компьютерам'
     Desc = 'Windows скачивает обновления только у Microsoft и не раздаёт их другим компьютерам.'
     Reg = (RegV "$Pol\DeliveryOptimization" DODownloadMode 0 $null) }
-Add-Tweak @{ Id = 'noautoreboot'; Cat = 'Обновления'; Title = 'Без перезагрузки, пока вы работаете'; Short = 'Windows не перезагрузится сама при открытых программах'
+Add-Tweak @{ Id = 'noautoreboot'; Cat = 'Обновления'; Title = 'Автоперезагрузка во время работы'; Short = 'Windows не перезагрузится сама при открытых программах'
     Desc = 'Если вы вошли в систему, Windows не перезагрузит компьютер для установки обновлений сама, а дождётся вас.'
     Reg = (RegV "$Pol\WindowsUpdate\AU" NoAutoRebootWithLoggedOnUsers 1 $null) }
 Add-Tweak @{ Id = 'wudrivers'; Cat = 'Обновления'; Title = 'Драйверы через Windows Update'; Impact = 'minor'; Short = 'Windows не подменит ваш драйвер видеокарты старым'
     Desc = 'Windows Update перестанет устанавливать драйверы. Полезно, если вы ставите драйверы с сайта NVIDIA, AMD или Intel.'
     Warn = 'Драйверы придётся обновлять самостоятельно'
     Reg = (RegV "$Pol\WindowsUpdate" ExcludeWUDriversInQualityUpdate 1 $null) }
-Add-Tweak @{ Id = 'edgeupdate'; Cat = 'Обновления'; Title = 'Обновления Edge'; Impact = 'breaks'; Auto = $false; Short = 'Минус две службы обновления Edge'
+Add-Tweak @{ Id = 'edgeupdate'; Cat = 'Обновления'; Title = 'Обновления Edge'; Impact = 'breaks'; Auto = $false; Expert = $true; Short = 'Минус две службы обновления Edge'
     Desc = 'Отключает службы обновления Edge. Не советуем: через них обновляется и WebView2, на котором работают многие программы.'
     Warn = 'Edge и WebView2 перестанут получать обновления безопасности'
     Svc = (SvcV edgeupdate Disabled Automatic), (SvcV edgeupdatem Disabled Manual) }
 
 # --- Службы
-Add-Tweak @{ Id = 'orgsvc'; Cat = 'Службы'; Title = 'Службы для организаций'; Short = 'Минус 8 служб, которые дома не нужны'
+Add-Tweak @{ Id = 'orgsvc'; Cat = 'Службы'; Title = 'Службы для организаций'; Expert = $true; Short = 'Минус 8 служб, которые дома не нужны'
     Desc = 'Удалённый реестр, маршрутизация, SNMP, режим киоска, общий ПК, автономные файлы, iSCSI и общий доступ к портам Net.Tcp.'
     Svc = (SvcV RemoteRegistry Disabled Manual), (SvcV RemoteAccess Disabled Manual), (SvcV SNMPTRAP Disabled Manual), (SvcV AssignedAccessManagerSvc Disabled Manual),
           (SvcV shpamsvc Disabled Manual), (SvcV CscService Disabled Manual), (SvcV MSiSCSI Disabled Manual), (SvcV NetTcpPortSharing Disabled Manual) }
@@ -373,7 +494,7 @@ Add-Tweak @{ Id = 'nfcpay'; Cat = 'Службы'; Title = 'Платежи NFC и
 Add-Tweak @{ Id = 'mixedreality'; Cat = 'Службы'; Title = 'Смешанная реальность'; Short = 'Минус службы VR-шлемов Windows Mixed Reality'
     Desc = 'Службы Windows Mixed Reality и эмуляции восприятия. Шлемы SteamVR и Quest от них не зависят.'
     Svc = (SvcV MixedRealityOpenXRSvc Disabled Manual), (SvcV spectrum Disabled Manual), (SvcV perceptionsimulation Disabled Manual) }
-Add-Tweak @{ Id = 'trkwks'; Cat = 'Службы'; Title = 'Отслеживание изменившихся связей'; Short = 'Минус ненужная служба'
+Add-Tweak @{ Id = 'trkwks'; Cat = 'Службы'; Title = 'Отслеживание изменившихся связей'; Expert = $true; Short = 'Минус ненужная служба'
     Desc = 'Служба чинит ярлыки на файлы, перемещённые по сети. Дома почти не нужна.'
     Svc = (SvcV TrkWks Disabled Automatic) }
 Add-Tweak @{ Id = 'maps'; Cat = 'Службы'; Title = 'Диспетчер скачанных карт'; Short = 'Минус служба и задачи офлайн-карт'
@@ -391,11 +512,11 @@ Add-Tweak @{ Id = 'ssdp'; Cat = 'Службы'; Title = 'Обнаружение 
     Desc = 'Службы поиска UPnP-устройств в сети, узла UPnP и раздачи медиатеки Windows Media Player.'
     Warn = 'Перестанут находиться DLNA-телевизоры и медиасерверы'
     Svc = (SvcV SSDPSRV Disabled Manual), (SvcV upnphost Disabled Manual), (SvcV WMPNetworkSvc Disabled Manual) }
-Add-Tweak @{ Id = 'pca'; Cat = 'Службы'; Title = 'Помощник совместимости программ'; Impact = 'minor'; Short = 'Без подсказок совместимости'
+Add-Tweak @{ Id = 'pca'; Cat = 'Службы'; Title = 'Помощник совместимости программ'; Impact = 'minor'; Expert = $true; Short = 'Без подсказок совместимости'
     Desc = 'Служба следит за старыми программами и предлагает исправления совместимости.'
     Warn = 'Старые программы не получат автоматических исправлений совместимости'
     Svc = (SvcV PcaSvc Disabled Manual) }
-Add-Tweak @{ Id = 'diag'; Cat = 'Службы'; Title = 'Служба политики диагностики'; Impact = 'breaks'; Short = 'Минус три диагностические службы'
+Add-Tweak @{ Id = 'diag'; Cat = 'Службы'; Title = 'Служба политики диагностики'; Impact = 'breaks'; Expert = $true; Short = 'Минус три диагностические службы'
     Desc = 'Службы, на которых работают встроенные средства устранения неполадок.'
     Warn = 'Перестанет работать «Устранение неполадок» Windows'
     Svc = (SvcV DPS Disabled Automatic), (SvcV WdiServiceHost Disabled Manual), (SvcV WdiSystemHost Disabled Manual) }
@@ -419,7 +540,7 @@ Add-Tweak @{ Id = 'sensors'; Cat = 'Службы'; Title = 'Датчики'; Imp
     Desc = 'Службы датчиков освещённости, ориентации и движения. На настольном ПК не нужны.'
     Warn = 'На ноутбуке и планшете перестанут работать автояркость и поворот экрана'
     Svc = (SvcV SensorService Disabled Manual), (SvcV SensrSvc Disabled Manual), (SvcV SensorDataService Disabled Manual) }
-Add-Tweak @{ Id = 'smartcard'; Cat = 'Службы'; Title = 'Смарт-карты'; Impact = 'breaks'; Auto = $false; Short = 'Минус три службы смарт-карт'
+Add-Tweak @{ Id = 'smartcard'; Cat = 'Службы'; Title = 'Смарт-карты'; Impact = 'breaks'; Auto = $false; Expert = $true; Short = 'Минус три службы смарт-карт'
     Desc = 'Службы смарт-карт и USB-токенов.'
     Warn = 'Перестанут работать токены электронной подписи (Рутокен, eToken, JaCarta) и смарт-карты'
     Svc = (SvcV SCardSvr Disabled Manual), (SvcV ScDeviceEnum Disabled Manual), (SvcV SCPolicySvc Disabled Manual) }
@@ -432,15 +553,15 @@ Add-Tweak @{ Id = 'wsearch'; Cat = 'Службы'; Title = 'Индексиров
 Add-Tweak @{ Id = 'autorun'; Cat = 'Безопасность'; Title = 'Автозапуск с флешек и дисков'; Short = 'Вирус с флешки не запустится сам'
     Desc = 'Отключает автозапуск для всех типов дисков. Флешки открываются как обычно, просто ничего не запускается само.'
     Reg = (RegV 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\Explorer' NoDriveTypeAutoRun 255 $null), (RegV 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\Explorer' NoAutorun 1 $null) }
-Add-Tweak @{ Id = 'ssl'; Cat = 'Безопасность'; Title = 'SSL 2.0 и 3.0'; Reboot = $true; Short = 'Запрет устаревших протоколов шифрования'
+Add-Tweak @{ Id = 'ssl'; Cat = 'Безопасность'; Title = 'SSL 2.0 и 3.0'; Reboot = $true; Expert = $true; Short = 'Запрет устаревших протоколов шифрования'
     Desc = 'Явно отключает SSL 2.0 и 3.0 для всех программ, которые используют шифрование Windows.'
     Warn = 'Очень старые клиенты и устройства, требующие SSL 3.0, не подключатся'
     Reg = foreach ($v in 'SSL 2.0', 'SSL 3.0') { foreach ($s in 'Client', 'Server') { (RegV "$Sch\$v\$s" Enabled 0 $null), (RegV "$Sch\$v\$s" DisabledByDefault 1 $null) } } }
-Add-Tweak @{ Id = 'anon'; Cat = 'Безопасность'; Title = 'Анонимный доступ к ПК по сети'; Impact = 'minor'; Reboot = $true; Short = 'Без анонимного перечисления общих папок'
+Add-Tweak @{ Id = 'anon'; Cat = 'Безопасность'; Title = 'Анонимный доступ к ПК по сети'; Impact = 'minor'; Reboot = $true; Expert = $true; Short = 'Без анонимного перечисления общих папок'
     Desc = 'Запрещает анонимным пользователям сети получать список общих папок и учётных записей.'
     Warn = 'Очень старые устройства могут не увидеть общие папки этого ПК'
     Reg = (RegV 'HKLM:\SYSTEM\CurrentControlSet\Control\Lsa' RestrictAnonymous 1 0) }
-Add-Tweak @{ Id = 'llmnr'; Cat = 'Безопасность'; Title = 'Протокол LLMNR'; Impact = 'minor'; Short = 'Закрывает популярный способ перехвата паролей в сети'
+Add-Tweak @{ Id = 'llmnr'; Cat = 'Безопасность'; Title = 'Протокол LLMNR'; Impact = 'minor'; Expert = $true; Short = 'Закрывает популярный способ перехвата паролей в сети'
     Desc = 'Отключает многоадресное разрешение имён LLMNR, которым пользуются для атак в общих сетях (кафе, общежития).'
     Warn = 'В редких домашних сетях компьютеры могут перестать находить друг друга по имени'
     Reg = (RegV 'HKLM:\SOFTWARE\Policies\Microsoft\Windows NT\DNSClient' EnableMulticast 0 $null) }
@@ -448,22 +569,22 @@ Add-Tweak @{ Id = 'remoteassist'; Cat = 'Безопасность'; Title = 'У�
     Desc = 'Отключает приглашения «Удалённого помощника» Windows, которым пользуются телефонные мошенники.'
     Warn = 'Старый «Удалённый помощник» работать не будет (Quick Assist и AnyDesk работают)'
     Reg = (RegV 'HKLM:\SYSTEM\CurrentControlSet\Control\Remote Assistance' fAllowToGetHelp 0 1) }
-Add-Tweak @{ Id = 'smb1'; Cat = 'Безопасность'; Title = 'SMB 1.0'; Impact = 'minor'; Reboot = $true; Short = 'Закрывает старую сетевую уязвимость'
+Add-Tweak @{ Id = 'smb1'; Cat = 'Безопасность'; Title = 'SMB 1.0'; Impact = 'minor'; Reboot = $true; Expert = $true; Short = 'Закрывает старую сетевую уязвимость'
     Desc = 'Устаревший и небезопасный сетевой протокол, через который распространялся WannaCry.'
     Warn = 'Очень старые сетевые хранилища (NAS) могут перестать открываться'
     Feature = 'SMB1Protocol' }
-Add-Tweak @{ Id = 'psv2'; Cat = 'Безопасность'; Title = 'PowerShell 2.0'; Reboot = $true; Short = 'Убирает устаревший PowerShell'
+Add-Tweak @{ Id = 'psv2'; Cat = 'Безопасность'; Title = 'PowerShell 2.0'; Reboot = $true; Expert = $true; Short = 'Убирает устаревший PowerShell'
     Desc = 'Старую версию PowerShell используют для обхода защиты. Современным программам она не нужна.'
     Feature = 'MicrosoftWindowsPowerShellV2Root', 'MicrosoftWindowsPowerShellV2' }
 
 # --- Удобство
-Add-Tweak @{ Id = 'fileext'; Cat = 'Удобство'; Title = 'Показывать расширения файлов'; Auto = $false; Short = 'Видно, что «фото.jpg.exe» — это программа'
+Add-Tweak @{ Id = 'fileext'; Cat = 'Удобство'; Title = 'Показывать расширения файлов'; Auto = $false; Enables = $true; Short = 'Видно, что «фото.jpg.exe» — это программа'
     Desc = 'Проводник показывает расширения файлов. Это ещё и защита: вирус не замаскируется под документ.'
     Reg = (RegV $Adv HideFileExt 0 1) }
-Add-Tweak @{ Id = 'launchto'; Cat = 'Удобство'; Title = 'Проводник открывает «Этот компьютер»'; Auto = $false; Short = 'Сразу видно диски, а не «Главную»'
+Add-Tweak @{ Id = 'launchto'; Cat = 'Удобство'; Title = 'Проводник открывает «Этот компьютер»'; Auto = $false; Enables = $true; Short = 'Сразу видно диски, а не «Главную»'
     Desc = 'Проводник открывается на «Этот компьютер» со списком дисков вместо «Главной».'
     Reg = (RegV $Adv LaunchTo 1 $null) }
-Add-Tweak @{ Id = 'endtask'; Cat = 'Удобство'; Title = '«Завершить задачу» в панели задач'; Auto = $false; Short = 'Зависшую программу можно закрыть правым кликом'
+Add-Tweak @{ Id = 'endtask'; Cat = 'Удобство'; Title = '«Завершить задачу» в панели задач'; Auto = $false; Enables = $true; Short = 'Зависшую программу можно закрыть правым кликом'
     Desc = 'Добавляет пункт «Завершить задачу» в меню правого клика по значку на панели задач.'
     Avail = { [Environment]::OSVersion.Version.Build -ge 22631 }
     Reg = (RegV "$Adv\TaskbarDeveloperSettings" TaskbarEndTask 1 $null) }
@@ -474,12 +595,12 @@ Add-Tweak @{ Id = 'sticky'; Cat = 'Удобство'; Title = 'Залипани�
 Add-Tweak @{ Id = 'taskview'; Cat = 'Удобство'; Title = 'Кнопка «Представление задач»'; Auto = $false; Short = 'Чище панель задач'
     Desc = 'Убирает кнопку «Представление задач» с панели задач. Сама функция работает по Win+Tab.'
     Reg = (RegV $Adv ShowTaskViewButton 0 1) }
-Add-Tweak @{ Id = 'ctxmenu'; Cat = 'Удобство'; Title = 'Классическое контекстное меню'; Auto = $false; Reboot = $true; Avail = $Win11; Short = 'Полное меню по правому клику сразу'
+Add-Tweak @{ Id = 'ctxmenu'; Cat = 'Удобство'; Title = 'Классическое контекстное меню'; Auto = $false; Reboot = $true; Enables = $true; Avail = $Win11; Short = 'Полное меню по правому клику сразу'
     Desc = 'Правый клик сразу показывает полное меню, как в Windows 10, без пункта «Показать дополнительные параметры».'
     Check = { $k = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey("$CtxKey\InprocServer32"); if ($k) { $k.Close(); $true } else { $false } }
     On = { $k = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey("$CtxKey\InprocServer32"); $k.SetValue('', ''); $k.Close() }
     Off = { [Microsoft.Win32.Registry]::CurrentUser.DeleteSubKeyTree($CtxKey, $false) } }
-Add-Tweak @{ Id = 'menudelay'; Cat = 'Удобство'; Title = 'Быстрое открытие меню'; Auto = $false; Short = 'Подменю открываются быстрее'
+Add-Tweak @{ Id = 'menudelay'; Cat = 'Удобство'; Title = 'Быстрое открытие меню'; Auto = $false; Enables = $true; Short = 'Подменю открываются быстрее'
     Desc = 'Задержка перед открытием подменю уменьшается с 400 до 100 мс.'
     Reg = (RegV 'HKCU:\Control Panel\Desktop' MenuShowDelay '100' '400' 'String') }
 Add-Tweak @{ Id = 'animations'; Cat = 'Удобство'; Title = 'Анимации и прозрачность'; Auto = $false; Short = 'Окна открываются мгновенно'
@@ -488,14 +609,14 @@ Add-Tweak @{ Id = 'animations'; Cat = 'Удобство'; Title = 'Анимац�
           (RegV 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize' EnableTransparency 0 1) }
 
 # --- Компоненты
-Add-Tweak @{ Id = 'workfolders'; Cat = 'Компоненты'; Title = 'Рабочие папки'; Reboot = $true; Short = 'Минус ненужный компонент и служба'
+Add-Tweak @{ Id = 'workfolders'; Cat = 'Компоненты'; Title = 'Рабочие папки'; Reboot = $true; Expert = $true; Short = 'Минус ненужный компонент и служба'
     Desc = 'Клиент корпоративной синхронизации файлов. Дома не нужен.'
     Feature = 'WorkFolders-Client'; Svc = (SvcV WorkFoldersSvc Disabled Manual) }
-Add-Tweak @{ Id = 'recallfeat'; Cat = 'Компоненты'; Title = 'Recall'; Impact = 'breaks'; Reboot = $true; Short = 'Удаляет компонент Recall'
+Add-Tweak @{ Id = 'recallfeat'; Cat = 'Компоненты'; Title = 'Recall'; Impact = 'breaks'; Reboot = $true; Short = 'Компонент Recall удаляется с диска'
     Desc = 'Компонент Windows Recall, который делает снимки экрана.'
     Warn = 'Recall нельзя будет включить, пока компонент не вернут'
     Feature = 'Recall' }
-Add-Tweak @{ Id = 'xps'; Cat = 'Компоненты'; Title = 'Службы XPS'; Impact = 'minor'; Reboot = $true; Short = 'Минус ненужный компонент печати'
+Add-Tweak @{ Id = 'xps'; Cat = 'Компоненты'; Title = 'Службы XPS'; Impact = 'minor'; Reboot = $true; Expert = $true; Short = 'Минус ненужный компонент печати'
     Desc = 'Печать в формат XPS. Почти никто им не пользуется.'
     Warn = 'Не будет печати в формат XPS'
     Feature = 'Printing-XPSServices-Features' }
@@ -515,7 +636,7 @@ $Apps = [ordered]@{
 }
 foreach ($k in $Apps.Keys) {
     $warn = $(if ($k -eq 'MicrosoftCorporationII.QuickAssist') { 'Инженеры техподдержки не смогут подключиться к вашему ПК' } else { $null })
-    Add-Tweak @{ Id = "app:$k"; Cat = 'Приложения'; Title = $Apps[$k]; Impact = 'remove'; Appx = $k; Short = 'Удалить для текущего пользователя'; Warn = $warn
-        Desc = "Пакет $k. Удаляется только для вашей учётной записи. Вернуть можно через Microsoft Store." }
+    Add-Tweak @{ Id = "app:$k"; Cat = 'Приложения'; Title = $Apps[$k]; Impact = 'remove'; Appx = $k; Short = 'Удаляется для текущего пользователя'; Warn = $warn
+        Desc = "Пакет $k. При отключении удаляется только для вашей учётной записи. Вернуть можно через Microsoft Store." }
 }
 #endregion

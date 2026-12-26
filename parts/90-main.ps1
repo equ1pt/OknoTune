@@ -20,7 +20,7 @@
     $script:Loading.Visibility = 'Collapsed'
     Update-Pending
     Select-Nav 'home'
-    Write-Log "Настроек: $($script:Items.Count) · применено: $(@($script:Items | Where-Object { $_.State -eq 'on' }).Count)"
+    Write-Log "Настроек: $($script:Items.Count) · настроено: $(@($script:Items | Where-Object { $_.State -eq 'on' }).Count)"
 }
 
 $script:Nav.Add_SelectionChanged({
@@ -30,9 +30,9 @@ $script:Nav.Add_SelectionChanged({
     else { $script:CurCat = $tag; Show-View 'list' }
 })
 $script:Search.Add_TextChanged({ $script:SearchHint.Visibility = $(if ($script:Search.Text) { 'Collapsed' } else { 'Visible' }); if ($script:Items) { Update-View } })
-foreach ($chip in $script:ChipPending, $script:ChipSafe, $script:ChipReboot) { $chip.Add_Click({ Update-View }) }
+foreach ($chip in $script:ChipPending, $script:ChipSafe, $script:ChipReboot, $script:ChipExpert) { $chip.Add_Click({ Update-View }) }
 $script:BtnSafe.Add_Click({
-    foreach ($it in $script:Items) { if ($it.Impact -eq 'none' -and $it.Card.Visibility -eq 'Visible' -and $it.State -ne 'on') { $it.Toggle.IsChecked = $true } }
+    foreach ($it in $script:Items) { if ($it.Impact -eq 'none' -and $it.Card.Visibility -eq 'Visible' -and $it.State -ne 'on' -and $it.Toggle.IsEnabled) { $it.Toggle.IsChecked = Get-ToggleForApply $it $true } }
     Update-Pending
 })
 $script:BtnReset.Add_Click({ Reset-Toggles; Update-Pending })
@@ -43,6 +43,7 @@ $script:BtnReboot.Add_Click({ Invoke-Reboot })
 $script:BtnReboot2.Add_Click({ Invoke-Reboot })
 $script:BtnStart.Add_Click({ Start-Wizard })
 $script:BtnManual.Add_Click({ Select-Nav 'Все' })
+$script:BtnHomeClean.Add_Click({ Select-Nav 'clean' })
 # плитки главной: Tag — тег пункта меню
 $script:HomeView.AddHandler([Windows.Controls.Primitives.ButtonBase]::ClickEvent, [Windows.RoutedEventHandler]{
     param($s, $e) $t = $e.OriginalSource.Tag
@@ -53,6 +54,7 @@ $script:WizNext.Add_Click({ Complete-Wizard })
 $script:BtnLog.Add_Click({ Start-Process explorer.exe $script:DataDir })
 $script:BtnReport.Add_Click({ Confirm-Report })
 $script:BtnClean.Add_Click({ Confirm-Clean })
+$script:BtnCleanSafe.Add_Click({ Select-CleanSafe })
 $script:BtnSpace.Add_Click({ Show-SpaceAnalyzer })
 $script:BtnRescan.Add_Click({ Update-CleanSizes })
 $script:BtnCleanMgr.Add_Click({ Start-Process cleanmgr.exe })
@@ -85,7 +87,9 @@ $script:BtnUpdate.Add_Click({
 })
 $script:Win.Add_PreviewKeyDown({
     param($s, $e)
-    if ($e.Key -eq [Windows.Input.Key]::Escape -and $script:Overlay.Visibility -eq 'Visible' -and $script:OvProgress.Visibility -ne 'Visible') {
+    if ($e.Key -eq [Windows.Input.Key]::Escape -and $script:InfoPopup.IsOpen) {
+        Hide-InfoPopup; $e.Handled = $true
+    } elseif ($e.Key -eq [Windows.Input.Key]::Escape -and $script:Overlay.Visibility -eq 'Visible' -and $script:OvProgress.Visibility -ne 'Visible') {
         Hide-Overlay; $e.Handled = $true
     } elseif ($e.Key -eq [Windows.Input.Key]::F -and ([Windows.Input.Keyboard]::Modifiers -band [Windows.Input.ModifierKeys]::Control)) {
         if ($script:Overlay.Visibility -eq 'Visible' -and $script:PickState -and $script:PickState.Q) { [void]$script:PickState.Q.Focus(); $e.Handled = $true }
@@ -118,6 +122,7 @@ function Start-UpdateCheck {
     if ($Snapshot -or $Selftest -or $script:BgJobs['updatecheck']) { return }
     Start-Bg 'updatecheck' @() @{ CurVer = $script:Version } {
         param($sync)
+        $wc = $null; $sha = $null
         try {
             [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor 3072
             $wc = New-Object Net.WebClient
@@ -128,18 +133,18 @@ function Start-UpdateCheck {
             if (-not $m.Success) { return $null }
             $remVer = [version]$m.Groups[1].Value
             if ($remVer -le [version]$CurVer) { return $null }
-            $shaText = $null
-            try { $shaText = $wc.DownloadString('https://github.com/equ1pt/OknoTune/releases/latest/download/OknoTune.ps1.sha256') } catch {}
-            if ($shaText) {
-                $hm = [regex]::Match($shaText, '([0-9a-fA-F]{64})')
-                if ($hm.Success) {
-                    $sha = [Security.Cryptography.SHA256]::Create()
-                    $actual = ($sha.ComputeHash($psBytes) | ForEach-Object { $_.ToString('x2') }) -join ''
-                    if ($actual -ine $hm.Groups[1].Value) { return $null }
-                }
-            }
+            $shaText = $wc.DownloadString('https://github.com/equ1pt/OknoTune/releases/latest/download/OknoTune.ps1.sha256')
+            $hm = [regex]::Match($shaText, '([0-9a-fA-F]{64})')
+            if (-not $hm.Success) { return $null }
+            $sha = [Security.Cryptography.SHA256]::Create()
+            $actual = ($sha.ComputeHash($psBytes) | ForEach-Object { $_.ToString('x2') }) -join ''
+            if ($actual -ine $hm.Groups[1].Value) { return $null }
             @{ Ver = $remVer.ToString(); Bytes = $psBytes }
         } catch { $null }
+        finally {
+            if ($sha) { $sha.Dispose() }
+            if ($wc) { $wc.Dispose() }
+        }
     } $null {
         param($s)
         if (-not $s.Error -and $s.Result -and $s.Result.Count -and $s.Result[0]) {

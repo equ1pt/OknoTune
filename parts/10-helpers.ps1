@@ -324,13 +324,15 @@ namespace WT
 }
 '@
 }
-function Open-Key([string]$p, [bool]$create) {
+function Open-Key([string]$p, [bool]$create, [bool]$writable = $true) {
     $hive, $sub = $p -split ':\\', 2
+    if (-not $sub) { return $null }
     $root = if ($hive -eq 'HKLM') { [Microsoft.Win32.Registry]::LocalMachine } else { [Microsoft.Win32.Registry]::CurrentUser }
-    if ($create) { $root.CreateSubKey($sub) } else { $root.OpenSubKey($sub, $true) }
+    if ($create) { $root.CreateSubKey($sub) } else { $root.OpenSubKey($sub, $writable) }
 }
 function Get-RegRaw([string]$p, [string]$n) {
     $hive, $sub = $p -split ':\\', 2
+    if (-not $sub) { return $null }
     $root = if ($hive -eq 'HKLM') { [Microsoft.Win32.Registry]::LocalMachine } else { [Microsoft.Win32.Registry]::CurrentUser }
     $k = $root.OpenSubKey($sub)
     if (-not $k) { return $null }
@@ -347,6 +349,7 @@ function Format-RegVal($v) {
 }
 function Set-Reg([string]$p, [string]$n, $v, [string]$kind) {
     $k = Open-Key $p $true
+    if (-not $k) { throw "Нет доступа к ключу реестра: $p" }
     try {
         switch ($kind) {
             'String'       { $k.SetValue($n, [string]$v, 'String') }

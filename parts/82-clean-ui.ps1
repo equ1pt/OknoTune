@@ -10,10 +10,7 @@ $CleanXaml = @'
     <TextBlock Name="WarnIcon" Text="⚠" FontSize="11" Margin="6,0,0,0" VerticalAlignment="Center" Visibility="Collapsed"/>
     <Button Name="More" Content="Подробнее ▾" Margin="8,0,0,0" VerticalAlignment="Center"/>
    </WrapPanel>
-   <StackPanel Name="Details" Margin="0,4,0,0" Visibility="Collapsed">
-    <TextBlock Name="D" TextWrapping="Wrap" Foreground="#8B93A1" FontSize="11"/>
-    <TextBlock Name="W" TextWrapping="Wrap" FontSize="11" Margin="0,3,0,0" Visibility="Collapsed"/>
-   </StackPanel>
+   <TextBlock Name="Sh" TextWrapping="Wrap" Foreground="#9AA4B5" FontSize="11" Margin="0,2,0,0"/>
   </StackPanel>
   <TextBlock Name="Sz" Grid.Column="2" FontSize="12.5" FontWeight="SemiBold" Foreground="#E6E8EB" VerticalAlignment="Center" Margin="8,0,8,0" MinWidth="60" TextAlignment="Right"/>
   <CheckBox Name="C" Grid.Column="3" VerticalAlignment="Center" Margin="4,0,10,0"/>
@@ -71,22 +68,25 @@ function Update-CleanSizes {
         Update-CleanTotal
     }
 }
+function Select-CleanSafe {
+    foreach ($c in $script:CleanItems) { if ($c.Toggle) { $c.Toggle.IsChecked = ($c.Impact -eq 'none') } }
+    Update-CleanTotal
+}
 function Build-Clean {
     $script:CleanList.Children.Clear()
     foreach ($c in $script:CleanItems) {
         $card = New-Xaml $CleanXaml
         $card.FindName('T').Text = $c.Title
-        $card.FindName('D').Text = $c.Desc
+        $shTb = $card.FindName('Sh')
+        if ($c.Short) { $shTb.Text = $c.Short } else { $shTb.Visibility = 'Collapsed' }
         $more = $card.FindName('More'); $more.Style = $script:Styles.Link; $more.FontSize = 10.5
-        $more.Tag = $card.FindName('Details')
-        $more.Add_Click({
-            $det = $this.Tag
-            $open = $det.Visibility -ne 'Visible'
-            $det.Visibility = $(if ($open) { 'Visible' } else { 'Collapsed' })
-            $this.Content = $(if ($open) { 'Свернуть ▴' } else { 'Подробнее ▾' })
-        })
+        if (-not $c.Desc -and -not $c.Warn) {
+            $more.Visibility = 'Collapsed'
+        } else {
+            $more.Tag = $c
+            $more.Add_Click({ $c = $this.Tag; Show-InfoPopup $this $c.Title $c.Desc $c.Warn $WarnColor[$c.Impact] })
+        }
         if ($c.Warn) {
-            $w = $card.FindName('W'); $w.Text = "⚠  $($c.Warn)"; $w.Foreground = Brush $WarnColor[$c.Impact]; $w.Visibility = 'Visible'
             $wi = $card.FindName('WarnIcon'); $wi.Foreground = Brush $WarnColor[$c.Impact]; $wi.ToolTip = $c.Warn; $wi.Visibility = 'Visible'
         }
         $card.FindName('Stripe').Background = Brush $ImpactColor[$c.Impact]
@@ -139,7 +139,6 @@ $CleanActionXaml = @'
     <Button Name="More" Content="Подробнее ▾" Margin="8,0,0,0" VerticalAlignment="Center"/>
    </WrapPanel>
    <TextBlock Name="T" FontSize="12.5" FontWeight="SemiBold" Foreground="#E6E8EB" TextWrapping="Wrap" Margin="0,1,0,0"/>
-   <TextBlock Name="D" FontSize="11" Foreground="#8B93A1" TextWrapping="Wrap" Margin="0,4,0,0" Visibility="Collapsed"/>
   </StackPanel>
   <StackPanel Name="Btns" Grid.Column="2" VerticalAlignment="Center" Margin="4,7,10,7"/>
  </Grid>
@@ -148,16 +147,13 @@ $CleanActionXaml = @'
 function New-CleanActionCard($d, [scriptblock]$onClick) {
     $card = New-Xaml $CleanActionXaml
     $card.FindName('K').Text = $d.Kind.ToUpper(); $card.FindName('T').Text = $d.Title
-    $dTb = $card.FindName('D'); $dTb.Text = $d.Details
     $more = $card.FindName('More'); $more.Style = $script:Styles.Link; $more.FontSize = 10.5
-    if (-not $d.Details) { $more.Visibility = 'Collapsed' }
-    $more.Tag = $dTb
-    $more.Add_Click({
-        $tb = $this.Tag
-        $open = $tb.Visibility -ne 'Visible'
-        $tb.Visibility = $(if ($open) { 'Visible' } else { 'Collapsed' })
-        $this.Content = $(if ($open) { 'Свернуть ▴' } else { 'Подробнее ▾' })
-    })
+    if (-not $d.Details) {
+        $more.Visibility = 'Collapsed'
+    } else {
+        $more.Tag = $d
+        $more.Add_Click({ $d = $this.Tag; Show-InfoPopup $this $d.Kind $d.Details })
+    }
     $card.FindName('Stripe').Background = Brush $(if ($d.Items.Count) { '#D29922' } else { '#3FB950' })
     if ($d.Items.Count) {
         $btn = New-AppButton 'Выбрать' $d 'Primary' $onClick

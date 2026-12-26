@@ -6,7 +6,7 @@
 #>
 param([switch]$Selftest, [string]$Snapshot, [string]$View = 'home')
 
-$script:Version = '0.2.2'   # меняется при каждом релизе (тег vX.Y.Z)
+$script:Version = '0.2.3'   # меняется при каждом релизе (тег vX.Y.Z)
 $ErrorActionPreference = 'Continue'
 $IsAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
 if (-not $IsAdmin -and -not $Selftest -and -not $Snapshot) {
@@ -345,13 +345,15 @@ namespace WT
 }
 '@
 }
-function Open-Key([string]$p, [bool]$create) {
+function Open-Key([string]$p, [bool]$create, [bool]$writable = $true) {
     $hive, $sub = $p -split ':\\', 2
+    if (-not $sub) { return $null }
     $root = if ($hive -eq 'HKLM') { [Microsoft.Win32.Registry]::LocalMachine } else { [Microsoft.Win32.Registry]::CurrentUser }
-    if ($create) { $root.CreateSubKey($sub) } else { $root.OpenSubKey($sub, $true) }
+    if ($create) { $root.CreateSubKey($sub) } else { $root.OpenSubKey($sub, $writable) }
 }
 function Get-RegRaw([string]$p, [string]$n) {
     $hive, $sub = $p -split ':\\', 2
+    if (-not $sub) { return $null }
     $root = if ($hive -eq 'HKLM') { [Microsoft.Win32.Registry]::LocalMachine } else { [Microsoft.Win32.Registry]::CurrentUser }
     $k = $root.OpenSubKey($sub)
     if (-not $k) { return $null }
@@ -368,6 +370,7 @@ function Format-RegVal($v) {
 }
 function Set-Reg([string]$p, [string]$n, $v, [string]$kind) {
     $k = Open-Key $p $true
+    if (-not $k) { throw "Нет доступа к ключу реестра: $p" }
     try {
         switch ($kind) {
             'String'       { $k.SetValue($n, [string]$v, 'String') }
@@ -416,7 +419,7 @@ function SvcV($s, $v, $d) { @{ S = $s; V = $v; D = $d } }
 function Add-Tweak([hashtable]$h) {
     $script:AllItems.Add([pscustomobject]@{
         Id = $h.Id; Cat = $h.Cat; Title = $h.Title; Short = $h.Short; Desc = $h.Desc; Warn = $h.Warn
-        Impact = $(if ($h.Impact) { $h.Impact } else { 'none' }); Auto = $(if ($h.ContainsKey('Auto')) { [bool]$h.Auto } else { $true }); Reboot = [bool]$h.Reboot
+        Impact = $(if ($h.Impact) { $h.Impact } else { 'none' }); Auto = $(if ($h.ContainsKey('Auto')) { [bool]$h.Auto } else { $true }); Reboot = [bool]$h.Reboot; Expert = [bool]$h.Expert; Enables = [bool]$h.Enables
         Reg = (AsArray $h.Reg); Svc = (AsArray $h.Svc); Task = (AsArray $h.Task); Feature = (AsArray $h.Feature); Appx = $h.Appx
         Check = $h.Check; On = $h.On; Off = $h.Off; Save = $h.Save; Load = $h.Load; Avail = $h.Avail
         State = 'off'; Card = $null; Toggle = $null; StatusTb = $null
@@ -437,7 +440,7 @@ $PcieSet = 'ee12f906-d277-404b-b6da-e5fa1a576df5'
 $NicClass = 'HKLM:\SYSTEM\CurrentControlSet\Control\Class\{4d36e972-e325-11ce-bfc1-08002be10318}'
 
 # --- Приватность
-Add-Tweak @{ Id = 'telemetry'; Cat = 'Приватность'; Title = 'Телеметрия на минимум'; Short = 'Меньше данных уходит в Microsoft'
+Add-Tweak @{ Id = 'telemetry'; Cat = 'Приватность'; Title = 'Сбор данных Windows (телеметрия)'; Short = 'Меньше данных уходит в Microsoft'
     Desc = 'Уровень диагностических данных — минимально возможный для вашей редакции Windows (на Home/Pro — базовый), отключены службы DiagTrack, WAP Push и сборщик диагностики. Обновления Windows работают как обычно.'
     Reg = (RegV "$Pol\DataCollection" AllowTelemetry 0 $null), (RegV "$Pol\DataCollection" AllowCommercialDataPipeline 0 $null)
     Svc = (SvcV DiagTrack Disabled Automatic), (SvcV dmwappushservice Disabled Manual), (SvcV diagnosticshub.standardcollector.service Disabled Manual) }
@@ -453,7 +456,7 @@ Add-Tweak @{ Id = 'wer'; Cat = 'Приватность'; Title = 'Отчёты �
     Reg = (RegV "$Pol\Windows Error Reporting" Disabled 1 $null)
     Svc = (SvcV WerSvc Disabled Manual)
     Task = '\Microsoft\Windows\Windows Error Reporting\QueueReporting' }
-Add-Tweak @{ Id = 'ceip'; Cat = 'Приватность'; Title = 'Программа улучшения качества (CEIP)'; Short = 'Без сбора статистики использования'
+Add-Tweak @{ Id = 'ceip'; Cat = 'Приватность'; Title = 'Отправка статистики использования (CEIP)'; Short = 'Без сбора статистики использования'
     Desc = 'Отключает сбор статистики использования и её задачи в планировщике.'
     Reg = (RegV 'HKLM:\SOFTWARE\Policies\Microsoft\SQMClient\Windows' CEIPEnable 0 $null)
     Task = '\Microsoft\Windows\Customer Experience Improvement Program\Consolidator', '\Microsoft\Windows\Customer Experience Improvement Program\UsbCeip', '\Microsoft\Windows\Customer Experience Improvement Program\KernelCeipTask' }
@@ -545,17 +548,17 @@ Add-Tweak @{ Id = 'family'; Cat = 'Приватность'; Title = 'Семей�
     Warn = 'Перестанут работать ограничения детского аккаунта Microsoft'
     Svc = (SvcV WpcMonSvc Disabled Manual)
     Task = '\Microsoft\Windows\Shell\FamilySafetyMonitor', '\Microsoft\Windows\Shell\FamilySafetyRefreshTask' }
-Add-Tweak @{ Id = 'edgetel'; Cat = 'Приватность'; Title = 'Телеметрия Edge'; Impact = 'minor'; Auto = $false; Short = 'Edge не отправляет статистику и не навязывает покупки'
+Add-Tweak @{ Id = 'edgetel'; Cat = 'Приватность'; Title = 'Телеметрия Edge'; Impact = 'minor'; Auto = $false; Expert = $true; Short = 'Edge не отправляет статистику и не навязывает покупки'
     Desc = 'Политики Edge: без телеметрии, отчётов о сайтах, персонализации, помощника покупок, рекомендаций и боковой панели Copilot.'
     Warn = 'В Edge появится надпись «Браузером управляет ваша организация»'
     Reg = 'MetricsReportingEnabled', 'SendSiteInfoToImproveServices', 'PersonalizationReportingEnabled', 'DiagnosticData', 'EdgeShoppingAssistantEnabled', 'ShowRecommendationsEnabled', 'HubsSidebarEnabled' |
           ForEach-Object { RegV 'HKLM:\SOFTWARE\Policies\Microsoft\Edge' $_ 0 $null } }
-Add-Tweak @{ Id = 'chrometel'; Cat = 'Приватность'; Title = 'Телеметрия Chrome'; Impact = 'minor'; Auto = $false; Short = 'Chrome не отправляет статистику'
+Add-Tweak @{ Id = 'chrometel'; Cat = 'Приватность'; Title = 'Телеметрия Chrome'; Impact = 'minor'; Auto = $false; Expert = $true; Short = 'Chrome не отправляет статистику'
     Desc = 'Политики Chrome: без отчётов об использовании, отчётов Chrome Cleanup и отзывов.'
     Warn = 'В Chrome появится надпись «Браузером управляет ваша организация»'
     Avail = { (Test-Path "$env:ProgramFiles\Google\Chrome\Application\chrome.exe") -or (Test-Path "${env:ProgramFiles(x86)}\Google\Chrome\Application\chrome.exe") }
     Reg = (RegV 'HKLM:\SOFTWARE\Policies\Google\Chrome' MetricsReportingEnabled 0 $null), (RegV 'HKLM:\SOFTWARE\Policies\Google\Chrome' ChromeCleanupReportingEnabled 0 $null), (RegV 'HKLM:\SOFTWARE\Policies\Google\Chrome' UserFeedbackAllowed 0 $null) }
-Add-Tweak @{ Id = 'firefoxtel'; Cat = 'Приватность'; Title = 'Телеметрия Firefox'; Impact = 'minor'; Auto = $false; Short = 'Firefox не отправляет статистику'
+Add-Tweak @{ Id = 'firefoxtel'; Cat = 'Приватность'; Title = 'Телеметрия Firefox'; Impact = 'minor'; Auto = $false; Expert = $true; Short = 'Firefox не отправляет статистику'
     Desc = 'Политики Firefox: без телеметрии и фонового агента браузера по умолчанию.'
     Warn = 'В настройках Firefox появится надпись «Браузером управляет ваша организация»'
     Avail = { Test-Path "$env:ProgramFiles\Mozilla Firefox\firefox.exe" }
@@ -593,24 +596,110 @@ Add-Tweak @{ Id = 'widgets'; Cat = 'Реклама'; Title = 'Виджеты и 
     Reg = (RegV 'HKLM:\SOFTWARE\Policies\Microsoft\Dsh' AllowNewsAndInterests 0 $null) }
 
 # --- Игры
-Add-Tweak @{ Id = 'gamedvr'; Cat = 'Игры'; Title = 'Фоновая запись Xbox Game Bar'; Impact = 'minor'; Reboot = $true; Short = 'Игры не записываются в фоне'
+$DiscordCfg = Join-Path $env:APPDATA 'discord\settings.json'
+function Set-DiscordHwAccel([bool]$enable) {
+    if (-not (Test-Path -LiteralPath $DiscordCfg)) { throw 'Файл настроек Discord не найден' }
+    $j = ConvertFrom-Json (Get-Content -LiteralPath $DiscordCfg -Raw -Encoding UTF8)
+    $j | Add-Member -MemberType NoteProperty -Name enableHardwareAcceleration -Value $enable -Force
+    [IO.File]::WriteAllText($DiscordCfg, (ConvertTo-Json $j -Depth 6), (New-Object Text.UTF8Encoding $false))
+}
+function Get-SteamLocalConfigs {
+    $sp = Get-RegRaw 'HKCU:\Software\Valve\Steam' 'SteamPath'
+    $dir = $(if ($sp -and $sp.Value) { $sp.Value -replace '/', '\' } else { "${env:ProgramFiles(x86)}\Steam" })
+    $ud = Join-Path $dir 'userdata'
+    if (-not (Test-Path -LiteralPath $ud)) { return @() }
+    $out = New-Object System.Collections.Generic.List[string]
+    foreach ($u in (Get-ChildItem -LiteralPath $ud -Directory -ErrorAction SilentlyContinue)) {
+        $f = Join-Path $u.FullName 'config\localconfig.vdf'
+        if (Test-Path -LiteralPath $f -ErrorAction SilentlyContinue) {
+            try {
+                $txt = [IO.File]::ReadAllText($f)
+                if ($txt -match '"EnableGameOverlay"\s+"[01]"') { $out.Add($f) }
+            } catch {}
+        }
+    }
+    $out.ToArray()
+}
+function Set-SteamOverlayFile([string]$path, [string]$val) {
+    if (-not (Test-Path -LiteralPath $path)) { return }
+    $txt = [IO.File]::ReadAllText($path)
+    $newTxt = [regex]::Replace($txt, '("EnableGameOverlay"\s+)"[01]"', "`$1`"$val`"")
+    [IO.File]::WriteAllText($path, $newTxt, (New-Object Text.UTF8Encoding $false))
+}
+Add-Tweak @{ Id = 'gamedvr'; Cat = 'Игры'; Title = 'Фоновая запись игр (Game Bar)'; Impact = 'minor'; Reboot = $true; Short = 'Windows не записывает экран в фоне, пока вы играете'
     Desc = 'Game Bar не записывает игровой процесс в фоне. На большинстве систем разницы в FPS нет; экономия ресурсов заметна на слабых ПК и при включённой записи. Сам Game Bar остаётся.'
     Warn = 'Не будет функции «Записать последние 30 секунд»'
     Reg = (RegV 'HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\GameDVR' AppCaptureEnabled 0 1), (RegV 'HKCU:\System\GameConfigStore' GameDVR_Enabled 0 1) }
+Add-Tweak @{ Id = 'gamebaroverlay'; Cat = 'Игры'; Title = 'Оверлей Xbox Game Bar'; Impact = 'minor'; Auto = $false
+    Short = 'Оверлей Win+G не всплывает поверх игр'
+    Desc = 'Отключает вызов оверлея Xbox Game Bar по кнопке геймпада и всплывающие подсказки при запуске игр. Игровой режим (Game Mode) остаётся включённым.'
+    Warn = 'Перестанет открываться оверлей Win+G. На двухчиповых Ryzen (7900X3D/7950X3D/9950X3D) лучше оставить включённым — он помогает распределять ядра'
+    Reg = (RegV 'HKCU:\Software\Microsoft\GameBar' UseNexusForGameBarEnabled 0 1),
+          (RegV 'HKCU:\Software\Microsoft\GameBar' ShowStartupPanel 0 1) }
+Add-Tweak @{ Id = 'discordhwaccel'; Cat = 'Игры'; Title = 'Аппаратное ускорение Discord'; Impact = 'minor'; Auto = $false
+    Short = 'Discord не конкурирует с играми за видеокарту'
+    Desc = 'Отключает аппаратное ускорение в настройках Discord (settings.json). Часто убирает микрофризы и просадки кадров в играх, когда Discord открыт в фоне или на втором мониторе.'
+    Warn = 'Закройте Discord перед применением. Интерфейс Discord станет чуть менее плавным'
+    Avail = { try { Test-Path -LiteralPath $DiscordCfg -ErrorAction SilentlyContinue } catch { $false } }
+    Check = {
+        try {
+            $j = ConvertFrom-Json (Get-Content -LiteralPath $DiscordCfg -Raw -Encoding UTF8)
+            ($null -ne $j.PSObject.Properties['enableHardwareAcceleration']) -and (-not [bool]$j.enableHardwareAcceleration)
+        } catch { $false }
+    }
+    Save = {
+        try {
+            $j = ConvertFrom-Json (Get-Content -LiteralPath $DiscordCfg -Raw -Encoding UTF8)
+            if ($null -ne $j.PSObject.Properties['enableHardwareAcceleration']) { [bool]$j.enableHardwareAcceleration } else { $true }
+        } catch { $true }
+    }
+    Load = { param($v) Set-DiscordHwAccel ([bool]$v) }
+    On = { Set-DiscordHwAccel $false }
+    Off = { Set-DiscordHwAccel $true } }
+Add-Tweak @{ Id = 'steamoverlay'; Cat = 'Игры'; Title = 'Оверлей Steam в играх'; Impact = 'minor'; Auto = $false
+    Short = 'Steam не внедряет оверлей Shift+Tab в игры'
+    Desc = 'Отключает внутриигровой оверлей Steam в профилях (localconfig.vdf). Освобождает часть памяти и убирает лишний хук в графическом выводе игр.'
+    Warn = 'Закройте Steam перед применением. В играх перестанет открываться меню Shift+Tab (сами игры и приглашения в окне Steam работают)'
+    Avail = { @(Get-SteamLocalConfigs).Count -gt 0 }
+    Check = {
+        $files = @(Get-SteamLocalConfigs)
+        if (-not $files.Count) { return $false }
+        foreach ($f in $files) {
+            if (([IO.File]::ReadAllText($f)) -notmatch '"EnableGameOverlay"\s+"0"') { return $false }
+        }
+        $true
+    }
+    Save = {
+        $saved = New-Object System.Collections.Generic.List[object]
+        foreach ($f in @(Get-SteamLocalConfigs)) {
+            $m = [regex]::Match(([IO.File]::ReadAllText($f)), '"EnableGameOverlay"\s+"([01])"')
+            if ($m.Success) { $saved.Add([pscustomobject]@{ Path = $f; Val = $m.Groups[1].Value }) }
+        }
+        $saved.ToArray()
+    }
+    Load = { param($items) foreach ($x in @($items)) { if ($x.Path -and $x.Val) { Set-SteamOverlayFile $x.Path $x.Val } } }
+    On = { foreach ($f in @(Get-SteamLocalConfigs)) { Set-SteamOverlayFile $f '0' } }
+    Off = { foreach ($f in @(Get-SteamLocalConfigs)) { Set-SteamOverlayFile $f '1' } } }
+Add-Tweak @{ Id = 'mpodisable'; Cat = 'Игры'; Title = 'MPO (Multi-Plane Overlay)'; Impact = 'minor'; Auto = $false; Reboot = $true; Expert = $true
+    Short = 'Лечит мерцание, чёрные экраны и микрофризы на части систем'
+    Desc = 'Отключает композицию Multi-Plane Overlay в диспетчере окон Windows (OverlayTestMode=5 и OverlayMinFPS=0). Помогает при подтормаживаниях в играх с браузером/видео на втором мониторе.'
+    Warn = 'Отключайте только если есть мерцания или фризы; на части систем может чуть вырасти задержка в оконном режиме'
+    Reg = (RegV 'HKLM:\SOFTWARE\Microsoft\Windows\Dwm' OverlayTestMode 5 $null),
+          (RegV 'HKLM:\SOFTWARE\Microsoft\Windows\Dwm' OverlayMinFPS 0 $null) }
 Add-Tweak @{ Id = 'mouse'; Cat = 'Игры'; Title = 'Ускорение мыши'; Impact = 'minor'; Short = 'Точное прицеливание без ускорения'
     Desc = 'Отключает «Повышенную точность указателя»: курсор движется ровно на столько, на сколько вы двигаете мышь. На большинство современных игр с Raw Input не влияет; меняет поведение в Windows и старых играх.'
     Warn = 'Курсор поначалу будет ощущаться иначе'
     Reg = (RegV 'HKCU:\Control Panel\Mouse' MouseSpeed '0' '1' 'String'), (RegV 'HKCU:\Control Panel\Mouse' MouseThreshold1 '0' '6' 'String'), (RegV 'HKCU:\Control Panel\Mouse' MouseThreshold2 '0' '10' 'String') }
-Add-Tweak @{ Id = 'hags'; Cat = 'Игры'; Title = 'Аппаратное планирование GPU (HAGS)'; Impact = 'minor'; Reboot = $true; Short = 'Нужно для DLSS Frame Generation; в отдельных играх плавнее'
+Add-Tweak @{ Id = 'hags'; Cat = 'Игры'; Title = 'Аппаратное планирование GPU (HAGS)'; Impact = 'minor'; Reboot = $true; Enables = $true; Short = 'Нужно для DLSS Frame Generation; в отдельных играх плавнее'
     Desc = 'Видеокарта сама управляет своей памятью. Обязательно для DLSS Frame Generation; влияние на плавность зависит от конкретной игры.'
     Warn = 'На старых видеокартах и драйверах возможны подтормаживания'
     Reg = (RegV 'HKLM:\SYSTEM\CurrentControlSet\Control\GraphicsDrivers' HwSchMode 2 1) }
-Add-Tweak @{ Id = 'mmcss'; Cat = 'Игры'; Title = 'Приоритет мультимедиа (MMCSS)'; Impact = 'minor'; Auto = $false; Short = 'Приоритет для мультимедиа-программ (MMCSS)'
+Add-Tweak @{ Id = 'mmcss'; Cat = 'Игры'; Title = 'Приоритет мультимедиа (MMCSS)'; Impact = 'minor'; Auto = $false; Expert = $true; Enables = $true; Short = 'Приоритет для мультимедиа-программ (MMCSS)'
     Desc = 'Настраивает профиль планировщика мультимедиа MMCSS и снимает сетевой троттлинг. Современные игры не регистрируются в MMCSS, эффект касается аудио- и видеопрограмм.'
     Warn = 'Фоновые задачи получат чуть меньше ресурсов'
     Reg = (RegV $MM NetworkThrottlingIndex 4294967295 10), (RegV $MM SystemResponsiveness 10 20),
           (RegV "$MM\Tasks\Games" Priority 6 2), (RegV "$MM\Tasks\Games" 'Scheduling Category' 'High' 'Medium' 'String'), (RegV "$MM\Tasks\Games" 'SFIO Priority' 'High' 'Normal' 'String') }
-Add-Tweak @{ Id = 'powerplan'; Cat = 'Игры'; Title = 'Максимальная производительность'; Impact = 'minor'; Short = 'Стабильнее частоты CPU — чуть ровнее кадры'
+Add-Tweak @{ Id = 'powerplan'; Cat = 'Игры'; Title = 'Максимальная производительность'; Impact = 'minor'; Enables = $true; Short = 'Стабильнее частоты CPU — чуть ровнее кадры'
     Desc = 'Включает план питания «Максимальная производительность» (если его нет, создаёт). Отмена возвращает прежний план.'
     Warn = 'Выше энергопотребление и нагрев'
     Check = { "$(powercfg /getactivescheme)" -match $FastPlanRx }
@@ -624,11 +713,11 @@ Add-Tweak @{ Id = 'powerplan'; Cat = 'Игры'; Title = 'Максимальна
         powercfg /setactive $g | Out-Null
     }
     Off = { powercfg /setactive 381b4222-f694-41f0-9685-ff5bb260df2e | Out-Null } }
-Add-Tweak @{ Id = 'powerthrottle'; Cat = 'Игры'; Title = 'Ограничение фоновых программ (Power Throttling)'; Impact = 'minor'; Reboot = $true; Short = 'Windows не притормаживает программы в фоне'
+Add-Tweak @{ Id = 'powerthrottle'; Cat = 'Игры'; Title = 'Ограничение фоновых программ (Power Throttling)'; Impact = 'minor'; Reboot = $true; Expert = $true; Short = 'Windows не притормаживает программы в фоне'
     Desc = 'Программы в фоне (стримы, сборка, рендер) не переводятся в энергосберегающий режим. Имеет смысл на настольном ПК.'
     Warn = 'Выше энергопотребление'
     Reg = (RegV 'HKLM:\SYSTEM\CurrentControlSet\Control\Power\PowerThrottling' PowerThrottlingOff 1 $null) }
-Add-Tweak @{ Id = 'usbsuspend'; Cat = 'Игры'; Title = 'Отключение USB для экономии энергии'; Impact = 'minor'; Short = 'Мышь, гарнитура и геймпад не «засыпают»'
+Add-Tweak @{ Id = 'usbsuspend'; Cat = 'Игры'; Title = 'Энергосбережение USB-портов'; Impact = 'minor'; Short = 'Мышь, гарнитура и геймпад не «засыпают»'
     Desc = 'Запрещает Windows выключать USB-порты для экономии энергии (в текущем плане питания, при питании от сети). Лечит пропадание USB-устройств.'
     Warn = 'Чуть выше энергопотребление'
     Check = { "$(powercfg /q SCHEME_CURRENT $UsbSub $UsbSet)" -match '(Current AC Power Setting Index|от сети):\s*0x0+\b' }
@@ -638,19 +727,19 @@ Add-Tweak @{ Id = 'xboxsvc'; Cat = 'Игры'; Title = 'Службы Xbox Live';
     Desc = 'Отключает службы входа в Xbox Live, сохранений и сети Xbox.'
     Warn = 'Игры из Xbox, Game Pass и Microsoft Store перестанут запускаться и сохраняться в облако'
     Svc = (SvcV XblAuthManager Disabled Manual), (SvcV XblGameSave Disabled Manual), (SvcV XboxNetApiSvc Disabled Manual) }
-Add-Tweak @{ Id = 'hvci'; Cat = 'Игры'; Title = 'Целостность памяти (изоляция ядра)'; Impact = 'breaks'; Auto = $false; Reboot = $true
+Add-Tweak @{ Id = 'hvci'; Cat = 'Игры'; Title = 'Целостность памяти (изоляция ядра)'; Impact = 'breaks'; Auto = $false; Reboot = $true; Expert = $true
     Short = 'До 5–10% FPS в процессорозависимых играх'
     Desc = 'Отключает проверку кода ядра через гипервизор (Memory Integrity). Прибавка заметна в процессорозависимых сценах, особенно на старых CPU без MBEC.'
-    Warn = 'Снижает защиту от атак на ядро. Не включайте без понимания риска'
+    Warn = 'Снижает защиту от атак на ядро. Не отключайте без понимания риска'
     Reg = (RegV 'HKLM:\SYSTEM\CurrentControlSet\Control\DeviceGuard\Scenarios\HypervisorEnforcedCodeIntegrity' Enabled 0 1) }
-Add-Tweak @{ Id = 'vbs'; Cat = 'Игры'; Title = 'Виртуализация безопасности (VBS)'; Impact = 'breaks'; Auto = $false; Reboot = $true
-    Short = 'Полностью отключает VBS: до +5–10% FPS в CPU-зависимых играх'
+Add-Tweak @{ Id = 'vbs'; Cat = 'Игры'; Title = 'Виртуализация безопасности (VBS)'; Impact = 'breaks'; Auto = $false; Reboot = $true; Expert = $true
+    Short = 'До +5–10% FPS в CPU-зависимых играх'
     Desc = 'Отключает Virtualization-Based Security и изоляцию ядра целиком. По замерам даёт до 5–10% FPS в процессорозависимых играх.'
     Warn = 'Снижает защиту ядра; несовместимо с WSL2, Docker и Windows Sandbox'
     Reg = (RegV 'HKLM:\SYSTEM\CurrentControlSet\Control\DeviceGuard' EnableVirtualizationBasedSecurity 0 1),
           (RegV 'HKLM:\SYSTEM\CurrentControlSet\Control\DeviceGuard' RequirePlatformSecurityFeatures 0 $null),
           (RegV 'HKLM:\SYSTEM\CurrentControlSet\Control\DeviceGuard\Scenarios\HypervisorEnforcedCodeIntegrity' Enabled 0 1) }
-Add-Tweak @{ Id = 'windowedopt'; Cat = 'Игры'; Title = 'Оптимизации для игр в окне'; Short = 'Ниже задержка вывода в оконном режиме (DXGI Flip Model)'
+Add-Tweak @{ Id = 'windowedopt'; Cat = 'Игры'; Title = 'Оптимизации для игр в окне'; Enables = $true; Short = 'Ниже задержка вывода в оконном режиме (DXGI Flip Model)'
     Desc = 'Включает оптимизацию игр в оконном режиме и «без рамки» (DXGI Flip Model) в Windows 11, снижая задержку вывода на 1–2 кадра.'
     Avail = { [Environment]::OSVersion.Version.Build -ge 22621 }
     Check = { $v = Get-RegRaw $DxKey 'DirectXUserGlobalSettings'; [bool]($v -and ($v.Value -match '(?:^|;)SwapEffectUpgradeEnable=1(?:;|$)')) }
@@ -668,7 +757,7 @@ Add-Tweak @{ Id = 'windowedopt'; Cat = 'Игры'; Title = 'Оптимизаци
         $parts = @($v.Value -split ';' | Where-Object { $_ -and $_ -notmatch '^SwapEffectUpgradeEnable=' })
         if ($parts.Count) { Set-Reg $DxKey 'DirectXUserGlobalSettings' (($parts -join ';') + ';') 'String' } else { Remove-Reg $DxKey 'DirectXUserGlobalSettings' }
     } }
-Add-Tweak @{ Id = 'pcieaspm'; Cat = 'Игры'; Title = 'Энергосбережение PCI Express (ASPM)'; Impact = 'minor'; Auto = $false
+Add-Tweak @{ Id = 'pcieaspm'; Cat = 'Игры'; Title = 'Энергосбережение PCI Express (ASPM)'; Impact = 'minor'; Auto = $false; Expert = $true
     Short = 'Убирает микрофризы от засыпания SSD, видеокарты и сети'
     Desc = 'Отключает управление питанием состояния связи PCI Express (при питании от сети), чтобы NVMe SSD и видеокарта не тратили время на выход из сна.'
     Warn = 'Чуть выше энергопотребление в простое (актуально для настольного ПК)'
@@ -677,7 +766,7 @@ Add-Tweak @{ Id = 'pcieaspm'; Cat = 'Игры'; Title = 'Энергосбере�
     Load = { param($idx) powercfg /setacvalueindex SCHEME_CURRENT $PcieSub $PcieSet $idx | Out-Null; powercfg /setactive SCHEME_CURRENT | Out-Null }
     On = { powercfg /setacvalueindex SCHEME_CURRENT $PcieSub $PcieSet 0 | Out-Null; powercfg /setactive SCHEME_CURRENT | Out-Null }
     Off = { powercfg /setacvalueindex SCHEME_CURRENT $PcieSub $PcieSet 2 | Out-Null; powercfg /setactive SCHEME_CURRENT | Out-Null } }
-Add-Tweak @{ Id = 'nicpower'; Cat = 'Игры'; Title = 'Энергосбережение сетевой карты (Ethernet)'; Impact = 'minor'; Auto = $false
+Add-Tweak @{ Id = 'nicpower'; Cat = 'Игры'; Title = 'Энергосбережение сетевой карты (Ethernet)'; Impact = 'minor'; Auto = $false; Expert = $true
     Short = 'Сетевой адаптер не засыпает — стабильнее пинг'
     Desc = 'Отключает перевод проводного сетевого адаптера в энергосберегающий режим (PnP и Energy Efficient Ethernet).'
     Warn = 'Чуть выше энергопотребление проводного адаптера'
@@ -686,17 +775,47 @@ Add-Tweak @{ Id = 'nicpower'; Cat = 'Игры'; Title = 'Энергосбере�
         $nics = @(Get-NetAdapter -Physical -ErrorAction SilentlyContinue | Where-Object { $_.Status -eq 'Up' -and $_.MediaType -eq '802.3' })
         if (-not $nics.Count) { return $false }
         foreach ($a in $nics) {
-            $sub = Get-ChildItem $NicClass -ErrorAction SilentlyContinue | Where-Object { (Get-RegRaw $_.PSPath 'NetCfgInstanceId').Value -eq $a.InterfaceGuid } | Select-Object -First 1
+            $sub = Get-ChildItem $NicClass -ErrorAction SilentlyContinue | Where-Object { $id = Get-RegRaw "$NicClass\$($_.PSChildName)" 'NetCfgInstanceId'; $id -and $id.Value -eq $a.InterfaceGuid } | Select-Object -First 1
             if (-not $sub) { return $false }
-            $pnp = Get-RegRaw $sub.PSPath 'PnPCapabilities'
+            $pnp = Get-RegRaw "$NicClass\$($sub.PSChildName)" 'PnPCapabilities'
             if (-not $pnp -or $pnp.Value -ne '24') { return $false }
         }
         $true
     }
+    Save = {
+        $saved = New-Object System.Collections.Generic.List[object]
+        foreach ($a in @(Get-NetAdapter -Physical -ErrorAction SilentlyContinue | Where-Object { $_.Status -eq 'Up' -and $_.MediaType -eq '802.3' })) {
+            $sub = Get-ChildItem $NicClass -ErrorAction SilentlyContinue | Where-Object { $id = Get-RegRaw "$NicClass\$($_.PSChildName)" 'NetCfgInstanceId'; $id -and $id.Value -eq $a.InterfaceGuid } | Select-Object -First 1
+            $pnp = $(if ($sub) { Get-RegRaw "$NicClass\$($sub.PSChildName)" 'PnPCapabilities' } else { $null })
+            $eee = Get-NetAdapterAdvancedProperty -Name $a.Name -RegistryKeyword '*EEE' -ErrorAction SilentlyContinue
+            $saved.Add([pscustomobject]@{
+                Name = $a.Name
+                Sub = $(if ($sub) { "$NicClass\$($sub.PSChildName)" } else { $null })
+                PnpExists = [bool]$pnp
+                PnpVal = $(if ($pnp) { $pnp.Value } else { $null })
+                PnpKind = $(if ($pnp) { $pnp.Kind } else { $null })
+                HasEee = [bool]$eee
+                EeeVal = $(if ($eee) { "$($eee.RegistryValue)" } else { $null })
+            })
+        }
+        $saved.ToArray()
+    }
+    Load = {
+        param($items)
+        foreach ($x in @($items)) {
+            if ($x.Sub) {
+                if ($x.PnpExists) { Set-Reg $x.Sub 'PnPCapabilities' $x.PnpVal $x.PnpKind }
+                else { Remove-Reg $x.Sub 'PnPCapabilities' }
+            }
+            if ($x.HasEee -and $x.EeeVal) {
+                Set-NetAdapterAdvancedProperty -Name $x.Name -RegistryKeyword '*EEE' -RegistryValue $x.EeeVal -ErrorAction SilentlyContinue
+            }
+        }
+    }
     On = {
         foreach ($a in @(Get-NetAdapter -Physical -ErrorAction SilentlyContinue | Where-Object { $_.Status -eq 'Up' -and $_.MediaType -eq '802.3' })) {
-            $sub = Get-ChildItem $NicClass -ErrorAction SilentlyContinue | Where-Object { (Get-RegRaw $_.PSPath 'NetCfgInstanceId').Value -eq $a.InterfaceGuid } | Select-Object -First 1
-            if ($sub) { Set-Reg $sub.PSPath 'PnPCapabilities' 24 'DWord' }
+            $sub = Get-ChildItem $NicClass -ErrorAction SilentlyContinue | Where-Object { $id = Get-RegRaw "$NicClass\$($_.PSChildName)" 'NetCfgInstanceId'; $id -and $id.Value -eq $a.InterfaceGuid } | Select-Object -First 1
+            if ($sub) { Set-Reg "$NicClass\$($sub.PSChildName)" 'PnPCapabilities' 24 'DWord' }
             if (Get-NetAdapterAdvancedProperty -Name $a.Name -RegistryKeyword '*EEE' -ErrorAction SilentlyContinue) {
                 Set-NetAdapterAdvancedProperty -Name $a.Name -RegistryKeyword '*EEE' -RegistryValue 0 -ErrorAction SilentlyContinue
             }
@@ -704,8 +823,8 @@ Add-Tweak @{ Id = 'nicpower'; Cat = 'Игры'; Title = 'Энергосбере�
     }
     Off = {
         foreach ($a in @(Get-NetAdapter -Physical -ErrorAction SilentlyContinue | Where-Object { $_.Status -eq 'Up' -and $_.MediaType -eq '802.3' })) {
-            $sub = Get-ChildItem $NicClass -ErrorAction SilentlyContinue | Where-Object { (Get-RegRaw $_.PSPath 'NetCfgInstanceId').Value -eq $a.InterfaceGuid } | Select-Object -First 1
-            if ($sub) { Set-Reg $sub.PSPath 'PnPCapabilities' 0 'DWord' }
+            $sub = Get-ChildItem $NicClass -ErrorAction SilentlyContinue | Where-Object { $id = Get-RegRaw "$NicClass\$($_.PSChildName)" 'NetCfgInstanceId'; $id -and $id.Value -eq $a.InterfaceGuid } | Select-Object -First 1
+            if ($sub) { Set-Reg "$NicClass\$($sub.PSChildName)" 'PnPCapabilities' 0 'DWord' }
             if (Get-NetAdapterAdvancedProperty -Name $a.Name -RegistryKeyword '*EEE' -ErrorAction SilentlyContinue) {
                 Set-NetAdapterAdvancedProperty -Name $a.Name -RegistryKeyword '*EEE' -RegistryValue 1 -ErrorAction SilentlyContinue
             }
@@ -713,65 +832,70 @@ Add-Tweak @{ Id = 'nicpower'; Cat = 'Игры'; Title = 'Энергосбере�
     } }
 
 # --- Система
-Add-Tweak @{ Id = 'hiber'; Cat = 'Система'; Title = 'Быстрый запуск и гибернация'; Impact = 'minor'; Reboot = $true; Short = 'Полное выключение и несколько ГБ места на диске'
+Add-Tweak @{ Id = 'hiber'; Cat = 'Система'; Title = 'Быстрый запуск и файл гибернации'; Impact = 'minor'; Reboot = $true; Short = 'Освобождает несколько ГБ на диске и убирает глюки после выключения'
     Desc = 'Выключение становится полным, это лечит часть странных глюков после «сна». Удаляет файл гибернации.'
     Warn = 'Пропадёт режим гибернации, холодное включение станет дольше (заметно на HDD и старом железе, на NVMe — почти нет)'
     Reg = (RegV 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager\Power' HiberbootEnabled 0 1)
     Check = { (Get-RegRaw 'HKLM:\SYSTEM\CurrentControlSet\Control\Power' 'HibernateEnabled').Value -eq '0' }
     On = { powercfg /h off | Out-Null }; Off = { powercfg /h on | Out-Null } }
-Add-Tweak @{ Id = 'sysmain'; Cat = 'Система'; Title = 'SysMain (SuperFetch)'; Impact = 'minor'; Short = 'Меньше фоновой нагрузки на диск и память'
+Add-Tweak @{ Id = 'sysmain'; Cat = 'Система'; Title = 'Фоновая предзагрузка программ (SysMain)'; Impact = 'minor'; Short = 'Меньше лишней нагрузки на SSD'
     Desc = 'Служба предзагрузки программ в память. На SSD почти бесполезна.'
     Warn = 'На HDD программы будут запускаться медленнее'
     Svc = (SvcV SysMain Disabled Automatic) }
 Add-Tweak @{ Id = 'startupdelay'; Cat = 'Система'; Title = 'Задержка автозагрузки'; Short = 'Программы из автозагрузки стартуют сразу'
     Desc = 'Windows больше не придерживает запуск программ из автозагрузки на несколько секунд после входа.'
     Reg = (RegV 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\Serialize' StartupDelayInMSec 0 $null), (RegV 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\Serialize' WaitForIdleState 0 $null) }
-Add-Tweak @{ Id = 'lastaccess'; Cat = 'Система'; Title = 'Метка последнего доступа NTFS'; Auto = $false; Short = 'Меньше лишних записей на диск'
+Add-Tweak @{ Id = 'lastaccess'; Cat = 'Система'; Title = 'Метка последнего доступа NTFS'; Auto = $false; Expert = $true; Short = 'Меньше лишних записей на диск'
     Desc = 'На современных Windows обновление времени последнего доступа почти всегда уже отключено самой системой; твик фиксирует это явно. Заметной прибавки скорости не даёт.'
     Check = { (fsutil behavior query disablelastaccess) -match '=\s*[13]\b' }
     On = { fsutil behavior set disablelastaccess 1 | Out-Null }; Off = { fsutil behavior set disablelastaccess 2 | Out-Null } }
-Add-Tweak @{ Id = 'ntfs83'; Cat = 'Система'; Title = 'Короткие имена NTFS 8.3'; Impact = 'minor'; Auto = $false; Short = 'Быстрее создание и обход больших папок и кэшей'
+Add-Tweak @{ Id = 'ntfs83'; Cat = 'Система'; Title = 'Короткие имена NTFS 8.3'; Impact = 'minor'; Auto = $false; Expert = $true; Short = 'Быстрее создание и обход больших папок и кэшей'
     Desc = 'Отключает генерацию коротких DOS-имён (вида PROGRA~1) при создании новых файлов на NTFS. Ускоряет работу с крупными кэшами и проектами.'
     Warn = 'Очень старые 16-битные программы могут не увидеть новые длинные пути'
     Reg = (RegV 'HKLM:\SYSTEM\CurrentControlSet\Control\FileSystem' NtfsDisable8dot3NameCreation 1 2) }
-Add-Tweak @{ Id = 'memcomp'; Cat = 'Система'; Title = 'Сжатие памяти'; Impact = 'minor'; Reboot = $true; Short = 'Процессор не тратится на сжатие ОЗУ'
+Add-Tweak @{ Id = 'memcomp'; Cat = 'Система'; Title = 'Сжатие памяти'; Impact = 'minor'; Reboot = $true; Expert = $true; Short = 'Процессор не тратится на сжатие ОЗУ'
     Desc = 'При большом объёме памяти сжатие почти не нужно и только отнимает немного процессорного времени. Показывается при 24 ГБ ОЗУ и больше.'
     Warn = 'При нехватке памяти чаще будет использоваться файл подкачки'
     Avail = { (Get-CimInstance Win32_ComputerSystem).TotalPhysicalMemory -ge 24GB }
     Check = { -not (Get-MMAgent).MemoryCompression }
     On = { Disable-MMAgent -MemoryCompression }; Off = { Enable-MMAgent -MemoryCompression } }
-Add-Tweak @{ Id = 'reserved'; Cat = 'Система'; Title = 'Зарезервированное хранилище'; Impact = 'minor'; Short = 'Освобождает около 7 ГБ на системном диске'
+Add-Tweak @{ Id = 'reserved'; Cat = 'Система'; Title = 'Зарезервированное хранилище'; Impact = 'minor'; Expert = $true; Short = 'Освобождает около 7 ГБ на системном диске'
     Desc = 'Windows держит около 7 ГБ под установку обновлений. Отключение возвращает это место.'
     Warn = 'Крупное обновление может не установиться, если диск почти заполнен'
     Avail = { try { [void](Get-WindowsReservedStorageState -ErrorAction Stop); $true } catch { $false } }
     Check = { (Get-WindowsReservedStorageState).ReservedStorageState -eq 'Disabled' }
     On = { Set-WindowsReservedStorageState -State Disabled | Out-Null }; Off = { Set-WindowsReservedStorageState -State Enabled | Out-Null } }
-Add-Tweak @{ Id = 'bgapps'; Cat = 'Система'; Title = 'Фоновые приложения из Store'; Impact = 'minor'; Short = 'Приложения из Store не работают в фоне'
+Add-Tweak @{ Id = 'bgapps'; Cat = 'Система'; Title = 'Работа приложений из Store в фоне'; Impact = 'minor'; Short = 'Закрытые приложения не тратят память и заряд в фоне'
     Desc = 'Приложения из Microsoft Store не работают в фоне, когда закрыты.'
     Warn = 'Уведомления от приложений из Store могут приходить с задержкой'
     Reg = (RegV 'HKCU:\Software\Microsoft\Windows\CurrentVersion\BackgroundAccessApplications' GlobalUserDisabled 1 $null) }
 Add-Tweak @{ Id = 'edgebg'; Cat = 'Система'; Title = 'Edge в фоне'; Short = 'Edge не висит в памяти'
     Desc = 'Edge не запускается вместе с Windows и не остаётся работать после закрытия окна.'
     Reg = (RegV 'HKLM:\SOFTWARE\Policies\Microsoft\Edge' StartupBoostEnabled 0 $null), (RegV 'HKLM:\SOFTWARE\Policies\Microsoft\Edge' BackgroundModeEnabled 0 $null) }
+Add-Tweak @{ Id = 'chromebg'; Cat = 'Система'; Title = 'Chrome в фоне'; Impact = 'minor'; Auto = $false; Short = 'Chrome не висит в памяти после закрытия окон'
+    Desc = 'Запрещает Google Chrome оставаться работать в фоновом режиме после закрытия последнего окна (официальная политика BackgroundModeEnabled).'
+    Warn = 'В Chrome появится надпись «Браузером управляет ваша организация»'
+    Avail = { (Test-Path "$env:ProgramFiles\Google\Chrome\Application\chrome.exe") -or (Test-Path "${env:ProgramFiles(x86)}\Google\Chrome\Application\chrome.exe") -or (Test-Path "$env:LOCALAPPDATA\Google\Chrome\Application\chrome.exe") }
+    Reg = (RegV 'HKLM:\SOFTWARE\Policies\Google\Chrome' BackgroundModeEnabled 0 $null) }
 
 # --- Обновления
-Add-Tweak @{ Id = 'dosvc'; Cat = 'Обновления'; Title = 'Раздача обновлений другим ПК'; Short = 'Интернет не тратится на раздачу обновлений'
+Add-Tweak @{ Id = 'dosvc'; Cat = 'Обновления'; Title = 'Раздача обновлений другим ПК'; Short = 'Ваш интернет не тратится на отправку обновлений чужим компьютерам'
     Desc = 'Windows скачивает обновления только у Microsoft и не раздаёт их другим компьютерам.'
     Reg = (RegV "$Pol\DeliveryOptimization" DODownloadMode 0 $null) }
-Add-Tweak @{ Id = 'noautoreboot'; Cat = 'Обновления'; Title = 'Без перезагрузки, пока вы работаете'; Short = 'Windows не перезагрузится сама при открытых программах'
+Add-Tweak @{ Id = 'noautoreboot'; Cat = 'Обновления'; Title = 'Автоперезагрузка во время работы'; Short = 'Windows не перезагрузится сама при открытых программах'
     Desc = 'Если вы вошли в систему, Windows не перезагрузит компьютер для установки обновлений сама, а дождётся вас.'
     Reg = (RegV "$Pol\WindowsUpdate\AU" NoAutoRebootWithLoggedOnUsers 1 $null) }
 Add-Tweak @{ Id = 'wudrivers'; Cat = 'Обновления'; Title = 'Драйверы через Windows Update'; Impact = 'minor'; Short = 'Windows не подменит ваш драйвер видеокарты старым'
     Desc = 'Windows Update перестанет устанавливать драйверы. Полезно, если вы ставите драйверы с сайта NVIDIA, AMD или Intel.'
     Warn = 'Драйверы придётся обновлять самостоятельно'
     Reg = (RegV "$Pol\WindowsUpdate" ExcludeWUDriversInQualityUpdate 1 $null) }
-Add-Tweak @{ Id = 'edgeupdate'; Cat = 'Обновления'; Title = 'Обновления Edge'; Impact = 'breaks'; Auto = $false; Short = 'Минус две службы обновления Edge'
+Add-Tweak @{ Id = 'edgeupdate'; Cat = 'Обновления'; Title = 'Обновления Edge'; Impact = 'breaks'; Auto = $false; Expert = $true; Short = 'Минус две службы обновления Edge'
     Desc = 'Отключает службы обновления Edge. Не советуем: через них обновляется и WebView2, на котором работают многие программы.'
     Warn = 'Edge и WebView2 перестанут получать обновления безопасности'
     Svc = (SvcV edgeupdate Disabled Automatic), (SvcV edgeupdatem Disabled Manual) }
 
 # --- Службы
-Add-Tweak @{ Id = 'orgsvc'; Cat = 'Службы'; Title = 'Службы для организаций'; Short = 'Минус 8 служб, которые дома не нужны'
+Add-Tweak @{ Id = 'orgsvc'; Cat = 'Службы'; Title = 'Службы для организаций'; Expert = $true; Short = 'Минус 8 служб, которые дома не нужны'
     Desc = 'Удалённый реестр, маршрутизация, SNMP, режим киоска, общий ПК, автономные файлы, iSCSI и общий доступ к портам Net.Tcp.'
     Svc = (SvcV RemoteRegistry Disabled Manual), (SvcV RemoteAccess Disabled Manual), (SvcV SNMPTRAP Disabled Manual), (SvcV AssignedAccessManagerSvc Disabled Manual),
           (SvcV shpamsvc Disabled Manual), (SvcV CscService Disabled Manual), (SvcV MSiSCSI Disabled Manual), (SvcV NetTcpPortSharing Disabled Manual) }
@@ -781,7 +905,7 @@ Add-Tweak @{ Id = 'nfcpay'; Cat = 'Службы'; Title = 'Платежи NFC и
 Add-Tweak @{ Id = 'mixedreality'; Cat = 'Службы'; Title = 'Смешанная реальность'; Short = 'Минус службы VR-шлемов Windows Mixed Reality'
     Desc = 'Службы Windows Mixed Reality и эмуляции восприятия. Шлемы SteamVR и Quest от них не зависят.'
     Svc = (SvcV MixedRealityOpenXRSvc Disabled Manual), (SvcV spectrum Disabled Manual), (SvcV perceptionsimulation Disabled Manual) }
-Add-Tweak @{ Id = 'trkwks'; Cat = 'Службы'; Title = 'Отслеживание изменившихся связей'; Short = 'Минус ненужная служба'
+Add-Tweak @{ Id = 'trkwks'; Cat = 'Службы'; Title = 'Отслеживание изменившихся связей'; Expert = $true; Short = 'Минус ненужная служба'
     Desc = 'Служба чинит ярлыки на файлы, перемещённые по сети. Дома почти не нужна.'
     Svc = (SvcV TrkWks Disabled Automatic) }
 Add-Tweak @{ Id = 'maps'; Cat = 'Службы'; Title = 'Диспетчер скачанных карт'; Short = 'Минус служба и задачи офлайн-карт'
@@ -799,11 +923,11 @@ Add-Tweak @{ Id = 'ssdp'; Cat = 'Службы'; Title = 'Обнаружение 
     Desc = 'Службы поиска UPnP-устройств в сети, узла UPnP и раздачи медиатеки Windows Media Player.'
     Warn = 'Перестанут находиться DLNA-телевизоры и медиасерверы'
     Svc = (SvcV SSDPSRV Disabled Manual), (SvcV upnphost Disabled Manual), (SvcV WMPNetworkSvc Disabled Manual) }
-Add-Tweak @{ Id = 'pca'; Cat = 'Службы'; Title = 'Помощник совместимости программ'; Impact = 'minor'; Short = 'Без подсказок совместимости'
+Add-Tweak @{ Id = 'pca'; Cat = 'Службы'; Title = 'Помощник совместимости программ'; Impact = 'minor'; Expert = $true; Short = 'Без подсказок совместимости'
     Desc = 'Служба следит за старыми программами и предлагает исправления совместимости.'
     Warn = 'Старые программы не получат автоматических исправлений совместимости'
     Svc = (SvcV PcaSvc Disabled Manual) }
-Add-Tweak @{ Id = 'diag'; Cat = 'Службы'; Title = 'Служба политики диагностики'; Impact = 'breaks'; Short = 'Минус три диагностические службы'
+Add-Tweak @{ Id = 'diag'; Cat = 'Службы'; Title = 'Служба политики диагностики'; Impact = 'breaks'; Expert = $true; Short = 'Минус три диагностические службы'
     Desc = 'Службы, на которых работают встроенные средства устранения неполадок.'
     Warn = 'Перестанет работать «Устранение неполадок» Windows'
     Svc = (SvcV DPS Disabled Automatic), (SvcV WdiServiceHost Disabled Manual), (SvcV WdiSystemHost Disabled Manual) }
@@ -827,7 +951,7 @@ Add-Tweak @{ Id = 'sensors'; Cat = 'Службы'; Title = 'Датчики'; Imp
     Desc = 'Службы датчиков освещённости, ориентации и движения. На настольном ПК не нужны.'
     Warn = 'На ноутбуке и планшете перестанут работать автояркость и поворот экрана'
     Svc = (SvcV SensorService Disabled Manual), (SvcV SensrSvc Disabled Manual), (SvcV SensorDataService Disabled Manual) }
-Add-Tweak @{ Id = 'smartcard'; Cat = 'Службы'; Title = 'Смарт-карты'; Impact = 'breaks'; Auto = $false; Short = 'Минус три службы смарт-карт'
+Add-Tweak @{ Id = 'smartcard'; Cat = 'Службы'; Title = 'Смарт-карты'; Impact = 'breaks'; Auto = $false; Expert = $true; Short = 'Минус три службы смарт-карт'
     Desc = 'Службы смарт-карт и USB-токенов.'
     Warn = 'Перестанут работать токены электронной подписи (Рутокен, eToken, JaCarta) и смарт-карты'
     Svc = (SvcV SCardSvr Disabled Manual), (SvcV ScDeviceEnum Disabled Manual), (SvcV SCPolicySvc Disabled Manual) }
@@ -840,15 +964,15 @@ Add-Tweak @{ Id = 'wsearch'; Cat = 'Службы'; Title = 'Индексиров
 Add-Tweak @{ Id = 'autorun'; Cat = 'Безопасность'; Title = 'Автозапуск с флешек и дисков'; Short = 'Вирус с флешки не запустится сам'
     Desc = 'Отключает автозапуск для всех типов дисков. Флешки открываются как обычно, просто ничего не запускается само.'
     Reg = (RegV 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\Explorer' NoDriveTypeAutoRun 255 $null), (RegV 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\Explorer' NoAutorun 1 $null) }
-Add-Tweak @{ Id = 'ssl'; Cat = 'Безопасность'; Title = 'SSL 2.0 и 3.0'; Reboot = $true; Short = 'Запрет устаревших протоколов шифрования'
+Add-Tweak @{ Id = 'ssl'; Cat = 'Безопасность'; Title = 'SSL 2.0 и 3.0'; Reboot = $true; Expert = $true; Short = 'Запрет устаревших протоколов шифрования'
     Desc = 'Явно отключает SSL 2.0 и 3.0 для всех программ, которые используют шифрование Windows.'
     Warn = 'Очень старые клиенты и устройства, требующие SSL 3.0, не подключатся'
     Reg = foreach ($v in 'SSL 2.0', 'SSL 3.0') { foreach ($s in 'Client', 'Server') { (RegV "$Sch\$v\$s" Enabled 0 $null), (RegV "$Sch\$v\$s" DisabledByDefault 1 $null) } } }
-Add-Tweak @{ Id = 'anon'; Cat = 'Безопасность'; Title = 'Анонимный доступ к ПК по сети'; Impact = 'minor'; Reboot = $true; Short = 'Без анонимного перечисления общих папок'
+Add-Tweak @{ Id = 'anon'; Cat = 'Безопасность'; Title = 'Анонимный доступ к ПК по сети'; Impact = 'minor'; Reboot = $true; Expert = $true; Short = 'Без анонимного перечисления общих папок'
     Desc = 'Запрещает анонимным пользователям сети получать список общих папок и учётных записей.'
     Warn = 'Очень старые устройства могут не увидеть общие папки этого ПК'
     Reg = (RegV 'HKLM:\SYSTEM\CurrentControlSet\Control\Lsa' RestrictAnonymous 1 0) }
-Add-Tweak @{ Id = 'llmnr'; Cat = 'Безопасность'; Title = 'Протокол LLMNR'; Impact = 'minor'; Short = 'Закрывает популярный способ перехвата паролей в сети'
+Add-Tweak @{ Id = 'llmnr'; Cat = 'Безопасность'; Title = 'Протокол LLMNR'; Impact = 'minor'; Expert = $true; Short = 'Закрывает популярный способ перехвата паролей в сети'
     Desc = 'Отключает многоадресное разрешение имён LLMNR, которым пользуются для атак в общих сетях (кафе, общежития).'
     Warn = 'В редких домашних сетях компьютеры могут перестать находить друг друга по имени'
     Reg = (RegV 'HKLM:\SOFTWARE\Policies\Microsoft\Windows NT\DNSClient' EnableMulticast 0 $null) }
@@ -856,22 +980,22 @@ Add-Tweak @{ Id = 'remoteassist'; Cat = 'Безопасность'; Title = 'У�
     Desc = 'Отключает приглашения «Удалённого помощника» Windows, которым пользуются телефонные мошенники.'
     Warn = 'Старый «Удалённый помощник» работать не будет (Quick Assist и AnyDesk работают)'
     Reg = (RegV 'HKLM:\SYSTEM\CurrentControlSet\Control\Remote Assistance' fAllowToGetHelp 0 1) }
-Add-Tweak @{ Id = 'smb1'; Cat = 'Безопасность'; Title = 'SMB 1.0'; Impact = 'minor'; Reboot = $true; Short = 'Закрывает старую сетевую уязвимость'
+Add-Tweak @{ Id = 'smb1'; Cat = 'Безопасность'; Title = 'SMB 1.0'; Impact = 'minor'; Reboot = $true; Expert = $true; Short = 'Закрывает старую сетевую уязвимость'
     Desc = 'Устаревший и небезопасный сетевой протокол, через который распространялся WannaCry.'
     Warn = 'Очень старые сетевые хранилища (NAS) могут перестать открываться'
     Feature = 'SMB1Protocol' }
-Add-Tweak @{ Id = 'psv2'; Cat = 'Безопасность'; Title = 'PowerShell 2.0'; Reboot = $true; Short = 'Убирает устаревший PowerShell'
+Add-Tweak @{ Id = 'psv2'; Cat = 'Безопасность'; Title = 'PowerShell 2.0'; Reboot = $true; Expert = $true; Short = 'Убирает устаревший PowerShell'
     Desc = 'Старую версию PowerShell используют для обхода защиты. Современным программам она не нужна.'
     Feature = 'MicrosoftWindowsPowerShellV2Root', 'MicrosoftWindowsPowerShellV2' }
 
 # --- Удобство
-Add-Tweak @{ Id = 'fileext'; Cat = 'Удобство'; Title = 'Показывать расширения файлов'; Auto = $false; Short = 'Видно, что «фото.jpg.exe» — это программа'
+Add-Tweak @{ Id = 'fileext'; Cat = 'Удобство'; Title = 'Показывать расширения файлов'; Auto = $false; Enables = $true; Short = 'Видно, что «фото.jpg.exe» — это программа'
     Desc = 'Проводник показывает расширения файлов. Это ещё и защита: вирус не замаскируется под документ.'
     Reg = (RegV $Adv HideFileExt 0 1) }
-Add-Tweak @{ Id = 'launchto'; Cat = 'Удобство'; Title = 'Проводник открывает «Этот компьютер»'; Auto = $false; Short = 'Сразу видно диски, а не «Главную»'
+Add-Tweak @{ Id = 'launchto'; Cat = 'Удобство'; Title = 'Проводник открывает «Этот компьютер»'; Auto = $false; Enables = $true; Short = 'Сразу видно диски, а не «Главную»'
     Desc = 'Проводник открывается на «Этот компьютер» со списком дисков вместо «Главной».'
     Reg = (RegV $Adv LaunchTo 1 $null) }
-Add-Tweak @{ Id = 'endtask'; Cat = 'Удобство'; Title = '«Завершить задачу» в панели задач'; Auto = $false; Short = 'Зависшую программу можно закрыть правым кликом'
+Add-Tweak @{ Id = 'endtask'; Cat = 'Удобство'; Title = '«Завершить задачу» в панели задач'; Auto = $false; Enables = $true; Short = 'Зависшую программу можно закрыть правым кликом'
     Desc = 'Добавляет пункт «Завершить задачу» в меню правого клика по значку на панели задач.'
     Avail = { [Environment]::OSVersion.Version.Build -ge 22631 }
     Reg = (RegV "$Adv\TaskbarDeveloperSettings" TaskbarEndTask 1 $null) }
@@ -882,12 +1006,12 @@ Add-Tweak @{ Id = 'sticky'; Cat = 'Удобство'; Title = 'Залипани�
 Add-Tweak @{ Id = 'taskview'; Cat = 'Удобство'; Title = 'Кнопка «Представление задач»'; Auto = $false; Short = 'Чище панель задач'
     Desc = 'Убирает кнопку «Представление задач» с панели задач. Сама функция работает по Win+Tab.'
     Reg = (RegV $Adv ShowTaskViewButton 0 1) }
-Add-Tweak @{ Id = 'ctxmenu'; Cat = 'Удобство'; Title = 'Классическое контекстное меню'; Auto = $false; Reboot = $true; Avail = $Win11; Short = 'Полное меню по правому клику сразу'
+Add-Tweak @{ Id = 'ctxmenu'; Cat = 'Удобство'; Title = 'Классическое контекстное меню'; Auto = $false; Reboot = $true; Enables = $true; Avail = $Win11; Short = 'Полное меню по правому клику сразу'
     Desc = 'Правый клик сразу показывает полное меню, как в Windows 10, без пункта «Показать дополнительные параметры».'
     Check = { $k = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey("$CtxKey\InprocServer32"); if ($k) { $k.Close(); $true } else { $false } }
     On = { $k = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey("$CtxKey\InprocServer32"); $k.SetValue('', ''); $k.Close() }
     Off = { [Microsoft.Win32.Registry]::CurrentUser.DeleteSubKeyTree($CtxKey, $false) } }
-Add-Tweak @{ Id = 'menudelay'; Cat = 'Удобство'; Title = 'Быстрое открытие меню'; Auto = $false; Short = 'Подменю открываются быстрее'
+Add-Tweak @{ Id = 'menudelay'; Cat = 'Удобство'; Title = 'Быстрое открытие меню'; Auto = $false; Enables = $true; Short = 'Подменю открываются быстрее'
     Desc = 'Задержка перед открытием подменю уменьшается с 400 до 100 мс.'
     Reg = (RegV 'HKCU:\Control Panel\Desktop' MenuShowDelay '100' '400' 'String') }
 Add-Tweak @{ Id = 'animations'; Cat = 'Удобство'; Title = 'Анимации и прозрачность'; Auto = $false; Short = 'Окна открываются мгновенно'
@@ -896,14 +1020,14 @@ Add-Tweak @{ Id = 'animations'; Cat = 'Удобство'; Title = 'Анимац�
           (RegV 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize' EnableTransparency 0 1) }
 
 # --- Компоненты
-Add-Tweak @{ Id = 'workfolders'; Cat = 'Компоненты'; Title = 'Рабочие папки'; Reboot = $true; Short = 'Минус ненужный компонент и служба'
+Add-Tweak @{ Id = 'workfolders'; Cat = 'Компоненты'; Title = 'Рабочие папки'; Reboot = $true; Expert = $true; Short = 'Минус ненужный компонент и служба'
     Desc = 'Клиент корпоративной синхронизации файлов. Дома не нужен.'
     Feature = 'WorkFolders-Client'; Svc = (SvcV WorkFoldersSvc Disabled Manual) }
-Add-Tweak @{ Id = 'recallfeat'; Cat = 'Компоненты'; Title = 'Recall'; Impact = 'breaks'; Reboot = $true; Short = 'Удаляет компонент Recall'
+Add-Tweak @{ Id = 'recallfeat'; Cat = 'Компоненты'; Title = 'Recall'; Impact = 'breaks'; Reboot = $true; Short = 'Компонент Recall удаляется с диска'
     Desc = 'Компонент Windows Recall, который делает снимки экрана.'
     Warn = 'Recall нельзя будет включить, пока компонент не вернут'
     Feature = 'Recall' }
-Add-Tweak @{ Id = 'xps'; Cat = 'Компоненты'; Title = 'Службы XPS'; Impact = 'minor'; Reboot = $true; Short = 'Минус ненужный компонент печати'
+Add-Tweak @{ Id = 'xps'; Cat = 'Компоненты'; Title = 'Службы XPS'; Impact = 'minor'; Reboot = $true; Expert = $true; Short = 'Минус ненужный компонент печати'
     Desc = 'Печать в формат XPS. Почти никто им не пользуется.'
     Warn = 'Не будет печати в формат XPS'
     Feature = 'Printing-XPSServices-Features' }
@@ -923,8 +1047,8 @@ $Apps = [ordered]@{
 }
 foreach ($k in $Apps.Keys) {
     $warn = $(if ($k -eq 'MicrosoftCorporationII.QuickAssist') { 'Инженеры техподдержки не смогут подключиться к вашему ПК' } else { $null })
-    Add-Tweak @{ Id = "app:$k"; Cat = 'Приложения'; Title = $Apps[$k]; Impact = 'remove'; Appx = $k; Short = 'Удалить для текущего пользователя'; Warn = $warn
-        Desc = "Пакет $k. Удаляется только для вашей учётной записи. Вернуть можно через Microsoft Store." }
+    Add-Tweak @{ Id = "app:$k"; Cat = 'Приложения'; Title = $Apps[$k]; Impact = 'remove'; Appx = $k; Short = 'Удаляется для текущего пользователя'; Warn = $warn
+        Desc = "Пакет $k. При отключении удаляется только для вашей учётной записи. Вернуть можно через Microsoft Store." }
 }
 #endregion
 
@@ -1254,7 +1378,7 @@ function Get-StartupItems {
     $list = New-Object System.Collections.Generic.List[object]
     foreach ($rk in $script:RunKeys) {
         $approved = Get-ApprovedMap $rk.Approved
-        $k = Open-Key $rk.P $false
+        $k = try { Open-Key $rk.P $false $false } catch { $null }
         if ($k) {
             try {
                 foreach ($n in $k.GetValueNames()) {
@@ -1267,7 +1391,7 @@ function Get-StartupItems {
             } finally { $k.Close() }
         }
         $bk = "$($rk.P)\OknoTuneDisabled"
-        $k = Open-Key $bk $false
+        $k = try { Open-Key $bk $false $false } catch { $null }
         if ($k) {
             try {
                 foreach ($n in $k.GetValueNames()) {
@@ -1308,8 +1432,12 @@ function Get-StartupItems {
         }
     } catch {}
     foreach ($it in $list) {
-        $exe = $(if ($it.Kind -eq 'file') { $it.Path } else { Resolve-CommandExe "$($it.Command)" })
-        $miss = [bool]($exe -and $exe -notmatch '\\WindowsApps\\' -and -not (Test-Path -LiteralPath $exe))
+        $exe = $(if ($it.Kind -eq 'file') { $it.Command } else { Resolve-CommandExe "$($it.Command)" })
+        $exists = $true
+        if ($exe -and $exe -notmatch '\\WindowsApps\\') {
+            $exists = try { Test-Path -LiteralPath $exe -ErrorAction SilentlyContinue } catch { $true }
+        }
+        $miss = [bool]($exe -and $exe -notmatch '\\WindowsApps\\' -and -not $exists)
         $it | Add-Member -MemberType NoteProperty -Name ExePath -Value $exe -Force
         $it | Add-Member -MemberType NoteProperty -Name Missing -Value $miss -Force
     }
@@ -1443,13 +1571,16 @@ function Invoke-Clean($c) {
 }
 $Lad = $env:LOCALAPPDATA
 $script:CleanItems = @(
-    @{ Id = 'usertemp'; Title = 'Временные файлы пользователя'; Impact = 'none'; Default = $true; MinAge = 24
+    @{ Id = 'usertemp'; Title = 'Временные файлы программ'; Impact = 'none'; Default = $true; MinAge = 24
+       Short = 'Рабочий мусор программ — удалять безопасно, свежие файлы не тронем'
        Desc = 'Папка TEMP вашей учётной записи. Файлы моложе суток не трогаем: их может использовать работающий установщик.'
        Paths = { $env:TEMP } }
     @{ Id = 'wintemp'; Title = 'Временные файлы Windows'; Impact = 'none'; Default = $true; MinAge = 24
+       Short = 'Служебные файлы системы — можно смело очищать'
        Desc = 'Системная папка Windows\Temp. Файлы моложе суток не трогаем.'
        Paths = { "$env:windir\Temp" } }
-    @{ Id = 'wucache'; Title = 'Загрузки Windows Update'; Impact = 'none'; Default = $true
+    @{ Id = 'wucache'; Title = 'Старые файлы обновлений'; Impact = 'none'; Default = $true
+       Short = 'Уже установленные пакеты обновлений просто занимают место'
        Desc = 'Пакеты уже скачанных обновлений и старые папки SoftwareDistribution.old / catroot2.old после сброса обновлений.'
        Paths = {
            @("$env:windir\SoftwareDistribution\Download") +
@@ -1457,31 +1588,39 @@ $script:CleanItems = @(
            @(Get-ChildItem "$env:windir\System32" -Directory -Filter 'catroot2.old-*' -Force -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName })
        }
        Before = { Stop-Service wuauserv, bits -Force -ErrorAction SilentlyContinue } }
-    @{ Id = 'docache'; Title = 'Кэш оптимизации доставки'; Impact = 'none'; Default = $true
+    @{ Id = 'docache'; Title = 'Копии обновлений для раздачи'; Impact = 'none'; Default = $true
+       Short = 'Windows хранит их для других ПК — вам они не нужны'
        Desc = 'Копии обновлений, которые Windows хранит, чтобы раздавать другим ПК.'
        Paths = { "$env:windir\ServiceProfiles\NetworkService\AppData\Local\Microsoft\Windows\DeliveryOptimization\Cache" }
        Clean = { Delete-DeliveryOptimizationCache -Force -ErrorAction SilentlyContinue } }
-    @{ Id = 'wer'; Title = 'Отчёты об ошибках'; Impact = 'none'; Default = $true
+    @{ Id = 'wer'; Title = 'Отчёты о сбоях программ'; Impact = 'none'; Default = $true
+       Short = 'Старые отчёты об ошибках — безопасно удалить'
        Desc = 'Отчёты о сбоях программ, которые Windows собирала для отправки в Microsoft.'
        Paths = { "$env:ProgramData\Microsoft\Windows\WER\ReportArchive", "$env:ProgramData\Microsoft\Windows\WER\ReportQueue", "$Lad\Microsoft\Windows\WER" } }
-    @{ Id = 'thumbs'; Title = 'Кэш миниатюр'; Impact = 'none'; Default = $true
+    @{ Id = 'thumbs'; Title = 'Миниатюры картинок в папках'; Impact = 'none'; Default = $true
+       Short = 'Эскизы пересоздадутся сами, ваши фото и видео не пострадают'
        Desc = 'Превью картинок и видео в Проводнике. Пересоздастся сам при просмотре папок (занятые файлы пропускаются).'
        Paths = { Get-ChildItem "$Lad\Microsoft\Windows\Explorer" -Filter 'thumbcache_*.db' -Force -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName } } }
-    @{ Id = 'logs'; Title = 'Журналы установки Windows'; Impact = 'none'; Default = $true; MinAge = 24
+    @{ Id = 'logs'; Title = 'Старые журналы обновлений'; Impact = 'none'; Default = $true; MinAge = 24
+       Short = 'Технические отчёты прошлых обновлений — системе они уже не нужны'
        Desc = 'Журналы CBS и DISM от прошлых установок обновлений.'
        Paths = { "$env:windir\Logs\CBS", "$env:windir\Logs\DISM" } }
-    @{ Id = 'updaters'; Title = 'Кэши апдейтеров'; Impact = 'none'; Default = $true; MinAge = 24
+    @{ Id = 'updaters'; Title = 'Установщики прошлых обновлений'; Impact = 'none'; Default = $true; MinAge = 24
+       Short = 'Остались после обновления программ — при следующем обновлении скачаются заново'
        Desc = 'Скачанные установщики обновлений программ (*-updater и SquirrelTemp). При следующем обновлении программа скачает файл заново.'
        Paths = { @(Get-ChildItem "$Lad" -Directory -Filter '*-updater' -Force -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName }) + @("$Lad\SquirrelTemp") } }
-    @{ Id = 'dumps'; Title = 'Дампы памяти после сбоев'; Impact = 'minor'; Default = $true
+    @{ Id = 'dumps'; Title = 'Файлы после синих экранов (дампы)'; Impact = 'minor'; Default = $true
+       Short = 'Нужны только для разбора сбоев; если ПК работает стабильно — можно убрать'
        Desc = 'Файлы для разбора синих экранов и вылетов программ.'
        Warn = 'Не получится разобрать причину уже случившихся сбоев'
        Paths = { "$env:windir\Minidump", "$env:windir\MEMORY.DMP", "$Lad\CrashDumps" } }
-    @{ Id = 'shaders'; Title = 'Кэш шейдеров видеокарты'; Impact = 'minor'; Default = $false
+    @{ Id = 'shaders'; Title = 'Кэш графики игр (шейдеры)'; Impact = 'minor'; Default = $false
+       Short = 'Помогает при графических глюках; игры пересоберут кэш сами'
        Desc = 'Скомпилированные шейдеры игр DirectX, NVIDIA и AMD. Помогает при графических глюках после обновления драйвера.'
        Warn = 'Первые запуски игр будут подтормаживать, пока кэш не соберётся заново'
        Paths = { "$Lad\D3DSCache", "$Lad\NVIDIA\DXCache", "$Lad\NVIDIA\GLCache", "$Lad\AMD\DxCache", "$Lad\AMD\GLCache" } }
     @{ Id = 'browsers'; Title = 'Кэш браузеров'; Impact = 'minor'; Default = $false
+       Short = 'Временные картинки сайтов; пароли, вкладки и входы останутся'
        Desc = 'Кэш Chrome, Edge, Яндекс Браузера, Brave и Firefox. Пароли, история, вкладки и вход на сайты остаются.'
        Warn = 'Закройте браузеры перед очисткой. Сайты в первый раз будут открываться медленнее'
        Paths = {
@@ -1490,24 +1629,28 @@ $script:CleanItems = @(
            }
            Get-ChildItem "$Lad\Mozilla\Firefox\Profiles" -Directory -ErrorAction SilentlyContinue | ForEach-Object { "$($_.FullName)\cache2" }
        } }
-    @{ Id = 'appcaches'; Title = 'Кэши мессенджеров и Steam'; Impact = 'minor'; Default = $false
+    @{ Id = 'appcaches'; Title = 'Кэш Discord, Telegram и Steam'; Impact = 'minor'; Default = $false
+       Short = 'Временные файлы интерфейса; чаты, входы и игры не пострадают'
        Desc = 'Кэш картинок и веб-компонентов Discord, Telegram Desktop и Steam. Переписки, входы и игры не затрагиваются.'
        Warn = 'Закройте Discord, Telegram и Steam перед очисткой'
        Paths = {
            "$env:APPDATA\discord\Cache", "$env:APPDATA\discord\Code Cache", "$env:APPDATA\discord\GPUCache",
            "$env:APPDATA\Telegram Desktop\tdata\user_data\cache", "$Lad\Steam\htmlcache"
        } }
-    @{ Id = 'devcaches'; Title = 'Кэши разработки (npm, pip, NuGet)'; Impact = 'minor'; Default = $false
+    @{ Id = 'devcaches'; Title = 'Кэш инструментов разработчика'; Impact = 'minor'; Default = $false
+       Short = 'Временные пакеты npm, pip и NuGet — нужны только программистам'
        Desc = 'Кэши пакетных менеджеров npm-cache, pip и NuGet. При следующей сборке нужные пакеты скачаются заново.'
        Warn = 'Следующая установка зависимостей потребует скачивания пакетов из сети'
        Paths = { "$Lad\npm-cache", "$Lad\pip\cache", "$Lad\NuGet\v3-cache" } }
     @{ Id = 'recycle'; Title = 'Корзина'; Impact = 'breaks'; Default = $false
+       Short = 'Окончательно удалит файлы, которые вы ранее отправили в Корзину'
        Desc = 'Все файлы в корзине на всех дисках.'
        Warn = 'Удалённые файлы нельзя будет восстановить'
        Paths = { }
        Size = { $sum = [long]0; foreach ($i in (New-Object -ComObject Shell.Application).NameSpace(10).Items()) { $sum += [long]$i.ExtendedProperty('Size') }; $sum }
        Clean = { Clear-RecycleBin -Force -ErrorAction SilentlyContinue } }
-    @{ Id = 'winsxs'; Title = 'Старые версии компонентов Windows'; Impact = 'minor'; Default = $false
+    @{ Id = 'winsxs'; Title = 'Старые копии файлов Windows'; Impact = 'minor'; Default = $false
+       Short = 'Освобождает гигабайты после крупных обновлений (занимает 5–15 минут)'
        Desc = 'Удаляет заменённые обновлениями версии системных файлов (DISM /StartComponentCleanup). Займёт 5–15 минут, размер станет известен после очистки.'
        Warn = 'Уже установленные обновления нельзя будет удалить'
        Paths = { }; Size = { $null }
@@ -1774,7 +1917,7 @@ function Get-UninstallableApps {
         foreach ($sub in (Get-ChildItem -LiteralPath $r.Path -ErrorAction SilentlyContinue)) {
             $p = Get-ItemProperty -LiteralPath $sub.PSPath -ErrorAction SilentlyContinue
             if (-not $p -or -not $p.DisplayName -or $p.SystemComponent -eq 1 -or $p.ParentKeyName) { continue }
-            $uninst = $(if ($p.QuietUninstallString) { "$($p.UninstallString)" } else { "$($p.UninstallString)" })
+            $uninst = $(if ($p.UninstallString) { "$($p.UninstallString)" } elseif ($p.QuietUninstallString) { "$($p.QuietUninstallString)" } else { '' })
             if (-not $uninst) { continue }
             $name = "$($p.DisplayName)".Trim()
             if (-not $name -or -not $seen.Add("$name|$($p.DisplayVersion)")) { continue }
@@ -2140,11 +2283,11 @@ $Xaml = @'
    <Setter Property="Background" Value="#2E2610"/><Setter Property="BorderBrush" Value="#6B5418"/><Setter Property="Foreground" Value="#F2CC60"/>
   </Style>
   <Style x:Key="Tile" TargetType="Button">
-   <Setter Property="Foreground" Value="#E6E8EB"/><Setter Property="Cursor" Value="Hand"/><Setter Property="Margin" Value="0,0,10,10"/>
+   <Setter Property="Foreground" Value="#E6E8EB"/><Setter Property="Cursor" Value="Hand"/><Setter Property="Margin" Value="0,0,8,8"/>
    <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
    <Setter Property="Template"><Setter.Value>
     <ControlTemplate TargetType="Button">
-     <Border x:Name="B" Background="#171B22" BorderBrush="#232831" BorderThickness="1" CornerRadius="10" Padding="16,14">
+     <Border x:Name="B" Background="#171B22" BorderBrush="#232831" BorderThickness="1" CornerRadius="10" Padding="13,11">
       <ContentPresenter HorizontalAlignment="Stretch"/>
      </Border>
      <ControlTemplate.Triggers>
@@ -2246,22 +2389,23 @@ $Xaml = @'
 
    <!-- Home -->
    <ScrollViewer x:Name="HomeView" Visibility="Collapsed" VerticalScrollBarVisibility="Auto">
-    <StackPanel Margin="40,34,40,28" MaxWidth="900" HorizontalAlignment="Stretch">
-     <TextBlock Text="Настроим Windows" FontSize="28" FontWeight="SemiBold"/>
-     <TextBlock Text="Ускорение, приватность и порядок в системе. Любое изменение можно откатить." Foreground="#8B93A1" FontSize="14" Margin="0,6,0,0" TextWrapping="Wrap"/>
-     <Border Background="#16213A" BorderBrush="#2B4A86" BorderThickness="1" CornerRadius="16" Padding="28,24" Margin="0,22,0,0">
+    <StackPanel Margin="32,22,32,22" MaxWidth="900" HorizontalAlignment="Stretch">
+     <TextBlock Text="Настроим Windows" FontSize="24" FontWeight="SemiBold"/>
+     <TextBlock Text="Ускорение, приватность и порядок в системе. Любое изменение можно откатить." Foreground="#8B93A1" FontSize="13" Margin="0,4,0,0" TextWrapping="Wrap"/>
+     <Border Background="#16213A" BorderBrush="#2B4A86" BorderThickness="1" CornerRadius="14" Padding="20,16" Margin="0,16,0,0">
       <Grid>
        <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
-       <Border Width="52" Height="52" CornerRadius="14" Background="#4F8CFF" VerticalAlignment="Top">
-        <TextBlock Text="&#xE945;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" Foreground="White" FontSize="24" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+       <Border Width="44" Height="44" CornerRadius="12" Background="#4F8CFF" VerticalAlignment="Top">
+        <TextBlock Text="&#xE945;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" Foreground="White" FontSize="20" HorizontalAlignment="Center" VerticalAlignment="Center"/>
        </Border>
-       <StackPanel Grid.Column="1" Margin="20,0,0,0">
-        <TextBlock Text="Быстрая настройка" FontSize="20" FontWeight="SemiBold"/>
-        <TextBlock Text="Несколько вопросов «да/нет» о том, как вы пользуетесь компьютером. Железо определим сами. OknoTune подберёт настройки и перед применением покажет, что изменится." Foreground="#AEB8CC" FontSize="13" TextWrapping="Wrap" Margin="0,6,0,0"/>
-        <TextBlock x:Name="HomePlan" Foreground="#9DB4FF" FontSize="13" TextWrapping="Wrap" Margin="0,12,0,0"/>
-        <StackPanel Orientation="Horizontal" Margin="0,16,0,0">
-         <Button x:Name="BtnStart" Content="Начать" Style="{StaticResource Primary}" Padding="28,10" FontSize="14"/>
-         <Button x:Name="BtnManual" Content="Все настройки вручную" Style="{StaticResource Btn}" Margin="10,0,0,0" Padding="18,10"/>
+       <StackPanel Grid.Column="1" Margin="16,0,0,0">
+        <TextBlock Text="Быстрая настройка" FontSize="18" FontWeight="SemiBold"/>
+        <TextBlock Text="Несколько вопросов «да/нет» о том, как вы пользуетесь компьютером. Железо определим сами. OknoTune подберёт настройки и перед применением покажет, что изменится." Foreground="#AEB8CC" FontSize="12.5" TextWrapping="Wrap" Margin="0,4,0,0"/>
+        <TextBlock x:Name="HomePlan" Foreground="#9DB4FF" FontSize="12.5" TextWrapping="Wrap" Margin="0,8,0,0"/>
+        <StackPanel Orientation="Horizontal" Margin="0,12,0,0">
+         <Button x:Name="BtnStart" Content="Начать" Style="{StaticResource Primary}" Padding="24,9" FontSize="13.5"/>
+         <Button x:Name="BtnManual" Content="Все настройки вручную" Style="{StaticResource Btn}" Margin="10,0,0,0" Padding="16,9"/>
+         <Button x:Name="BtnHomeClean" Content="Очистить компьютер" Style="{StaticResource Btn}" Margin="10,0,0,0" Padding="16,9"/>
         </StackPanel>
        </StackPanel>
       </Grid>
@@ -2291,7 +2435,7 @@ $Xaml = @'
      <UniformGrid Columns="3" Margin="0,0,-10,0">
       <Button Style="{StaticResource Tile}" Tag="Все" ToolTip="Открыть все настройки">
        <StackPanel>
-        <TextBlock Text="Применено настроек" FontSize="12" Foreground="#8B93A1"/>
+        <TextBlock Text="Настроено параметров" FontSize="12" Foreground="#8B93A1"/>
         <TextBlock x:Name="HomeCount" FontSize="24" FontWeight="SemiBold" Margin="0,4,0,0"/>
         <ProgressBar x:Name="HomeBar" Height="4" Margin="0,8,0,0" Foreground="#4ADE80" Background="#232A35" BorderThickness="0"/>
        </StackPanel>
@@ -2304,7 +2448,7 @@ $Xaml = @'
       </Button>
       <Button Style="{StaticResource Tile}" Tag="history" ToolTip="Открыть историю изменений">
        <StackPanel>
-        <TextBlock Text="Изменений можно откатить" FontSize="12" Foreground="#8B93A1"/>
+        <TextBlock Text="Снимков для отката" FontSize="12" Foreground="#8B93A1"/>
         <TextBlock x:Name="HomeSnaps" FontSize="24" FontWeight="SemiBold" Margin="0,4,0,0"/>
        </StackPanel>
       </Button>
@@ -2313,12 +2457,11 @@ $Xaml = @'
         <TextBlock Text="Свободно на системном диске" FontSize="12" Foreground="#8B93A1"/>
         <TextBlock x:Name="HomeDisk" FontSize="22" FontWeight="SemiBold" Margin="0,4,0,0"/>
         <ProgressBar x:Name="HomeDiskBar" Height="4" Margin="0,8,0,0" Foreground="#4F8CFF" Background="#232A35" BorderThickness="0"/>
-        <TextBlock x:Name="HomeSmart" FontSize="11" Foreground="#8B93A1" Margin="0,6,0,0" TextTrimming="CharacterEllipsis"/>
        </StackPanel>
       </Button>
       <Button Style="{StaticResource Tile}" Tag="startup" ToolTip="Открыть автозагрузку">
        <StackPanel>
-        <TextBlock Text="В автозагрузке сейчас" FontSize="12" Foreground="#8B93A1"/>
+        <TextBlock Text="Программ в автозагрузке" FontSize="12" Foreground="#8B93A1"/>
         <TextBlock x:Name="HomeStartup" FontSize="22" FontWeight="SemiBold" Margin="0,4,0,0"/>
        </StackPanel>
       </Button>
@@ -2394,10 +2537,10 @@ $Xaml = @'
       <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
       <StackPanel>
        <TextBlock x:Name="Heading" Text="Все настройки" FontSize="26" FontWeight="SemiBold"/>
-       <TextBlock x:Name="SubHeading" Foreground="#8B93A1" FontSize="13" Margin="0,4,0,0"/>
+       <TextBlock x:Name="SubHeading" Foreground="#8B93A1" FontSize="13" Margin="0,4,16,0" TextWrapping="Wrap"/>
       </StackPanel>
       <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
-       <Button x:Name="BtnSafe" Content="Отметить зелёные" Style="{StaticResource Btn}" Margin="0,0,10,0"/>
+       <Button x:Name="BtnSafe" Content="Настроить зелёные" Style="{StaticResource Btn}" Margin="0,0,10,0" ToolTip="Перевести все видимые безопасные (зелёные) пункты в рекомендуемое состояние"/>
        <Grid Width="220">
         <TextBox x:Name="Search" Style="{StaticResource Search}"/>
         <TextBlock Text="&#xE721;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" Foreground="#6B7380" FontSize="13" Margin="12,0,0,0" VerticalAlignment="Center" IsHitTestVisible="False"/>
@@ -2408,9 +2551,10 @@ $Xaml = @'
      <Grid Margin="0,14,0,0">
       <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
       <StackPanel Orientation="Horizontal">
-       <ToggleButton x:Name="ChipPending" Content="Не применено" Style="{StaticResource Chip}" Margin="0,0,8,0"/>
+       <ToggleButton x:Name="ChipPending" Content="Не настроено" Style="{StaticResource Chip}" Margin="0,0,8,0"/>
        <ToggleButton x:Name="ChipSafe" Content="Без потерь" Style="{StaticResource Chip}" Margin="0,0,8,0"/>
        <ToggleButton x:Name="ChipReboot" Content="С перезагрузкой" Style="{StaticResource Chip}"/>
+       <ToggleButton x:Name="ChipExpert" Content="Сложные и системные" Style="{StaticResource Chip}" Margin="8,0,0,0" ToolTip="Показать тонкие системные настройки для опытных пользователей"/>
       </StackPanel>
       <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
        <Ellipse Width="8" Height="8" Fill="#3FB950"/><TextBlock Text="без потерь" Foreground="#8B93A1" FontSize="12" Margin="6,0,12,0"/>
@@ -2479,6 +2623,7 @@ $Xaml = @'
        <ProgressBar x:Name="CleanBar" Height="3" Margin="0,6,0,0" Visibility="Collapsed" Foreground="#4F8CFF" Background="#232A35" BorderThickness="0" Maximum="100"/>
       </StackPanel>
       <StackPanel Grid.Column="1" Orientation="Horizontal">
+       <Button x:Name="BtnCleanSafe" Content="Только безопасные" Style="{StaticResource Btn}" Margin="0,0,8,0" ToolTip="Отметить только зелёные пункты, которые точно ничего не сломают"/>
        <Button x:Name="BtnSpace" Content="Что съело место?" Style="{StaticResource Btn}" Margin="0,0,8,0"/>
        <Button x:Name="BtnCleanMgr" Content="Очистка диска Windows" Style="{StaticResource Btn}" Margin="0,0,8,0"/>
        <Button x:Name="BtnRescan" Content="Пересчитать" Style="{StaticResource Btn}" Margin="0,0,8,0"/>
@@ -2617,7 +2762,7 @@ $Xaml = @'
      <StackPanel Grid.Column="1" Orientation="Horizontal">
       <Button x:Name="BtnReboot" Content="Перезагрузить" Style="{StaticResource Warn}" Margin="0,0,8,0" Visibility="Collapsed"/>
       <Button x:Name="BtnProfSave" Content="Сохранить профиль" Style="{StaticResource Btn}" Margin="0,0,8,0" ToolTip="Сохранить выбранные настройки в файл, чтобы применить их на другом ПК"/>
-      <Button x:Name="BtnProfLoad" Content="Загрузить профиль" Style="{StaticResource Btn}" Margin="0,0,8,0" ToolTip="Отметить настройки из файла профиля. Применяются они только после проверки"/>
+      <Button x:Name="BtnProfLoad" Content="Загрузить профиль" Style="{StaticResource Btn}" Margin="0,0,8,0" ToolTip="Загрузить настройки из файла профиля. Применяются они только после проверки"/>
       <Button x:Name="BtnReset" Content="Сбросить выбор" Style="{StaticResource Btn}" Margin="0,0,8,0"/>
       <Button x:Name="BtnApply" Content="Проверить и применить" Style="{StaticResource Primary}" IsEnabled="False"/>
      </StackPanel>
@@ -2648,24 +2793,23 @@ $Xaml = @'
 '@
 
 $CardXaml = @'
-<Border xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" CornerRadius="10" Margin="0,0,10,10" Background="#171B22" BorderBrush="#232831" BorderThickness="1">
+<Border xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" CornerRadius="8" Margin="0,0,8,8" Background="#171B22" BorderBrush="#232831" BorderThickness="1">
  <Grid>
-  <Grid.ColumnDefinitions><ColumnDefinition Width="5"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-  <Border Name="Stripe" CornerRadius="9,0,0,9"/>
-  <StackPanel Grid.Column="1" Margin="16,13,0,13">
+  <Grid.ColumnDefinitions><ColumnDefinition Width="4"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+  <Border Name="Stripe" CornerRadius="7,0,0,7"/>
+  <StackPanel Grid.Column="1" Margin="12,9,0,9">
    <WrapPanel>
-    <TextBlock Name="T" FontSize="15" FontWeight="SemiBold" Foreground="#E6E8EB" Margin="0,0,10,0" VerticalAlignment="Center"/>
+    <TextBlock Name="T" FontSize="13.5" FontWeight="SemiBold" Foreground="#E6E8EB" Margin="0,0,10,0" VerticalAlignment="Center"/>
     <Border Name="Boot" CornerRadius="9" Padding="8,1" Background="#1F2638" VerticalAlignment="Center" Visibility="Collapsed"><TextBlock Text="перезагрузка" FontSize="11" Foreground="#9DB4FF"/></Border>
    </WrapPanel>
-   <TextBlock Name="Sh" TextWrapping="Wrap" Foreground="#AEB4BF" FontSize="13" Margin="0,4,0,0"/>
-   <TextBlock Name="W" TextWrapping="Wrap" FontSize="13" Margin="0,4,0,0" Visibility="Collapsed"/>
-   <TextBlock Name="D" TextWrapping="Wrap" Foreground="#8B93A1" FontSize="13" Margin="0,8,0,0" Visibility="Collapsed"/>
-   <StackPanel Orientation="Horizontal" Margin="0,8,0,0">
-    <TextBlock Name="S" FontSize="12" VerticalAlignment="Center"/>
-    <Button Name="More" Content="Подробнее ▾" Margin="14,0,0,0" VerticalAlignment="Center"/>
+   <TextBlock Name="Sh" TextWrapping="Wrap" Foreground="#AEB4BF" FontSize="12" Margin="0,3,0,0"/>
+   <TextBlock Name="W" TextWrapping="Wrap" FontSize="11.5" Margin="0,3,0,0" Visibility="Collapsed"/>
+   <StackPanel Orientation="Horizontal" Margin="0,5,0,0">
+    <TextBlock Name="S" FontSize="11" VerticalAlignment="Center"/>
+    <Button Name="More" Content="Подробнее ▾" FontSize="11" Margin="14,0,0,0" VerticalAlignment="Center"/>
    </StackPanel>
   </StackPanel>
-  <CheckBox Name="C" Grid.Column="2" VerticalAlignment="Center" Margin="20,0,18,0"/>
+  <CheckBox Name="C" Grid.Column="2" VerticalAlignment="Center" Margin="14,0,14,0"/>
  </Grid>
 </Border>
 '@
@@ -2673,7 +2817,9 @@ $HeaderXaml = @'
 <Grid xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" Margin="2,18,4,10">
  <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
  <TextBlock Name="L" FontSize="11" FontWeight="SemiBold" Foreground="#6B7380" VerticalAlignment="Center"/>
- <Button Name="All" Grid.Column="1" Content="Отметить всё в разделе"/>
+ <StackPanel Name="RightBtns" Grid.Column="1" Orientation="Horizontal">
+  <Button Name="All" Content="Отключить всё в разделе"/>
+ </StackPanel>
 </Grid>
 '@
 $NavXaml = @'
@@ -2719,11 +2865,11 @@ $HistXaml = @'
 '@
 
 $script:Win = [Windows.Markup.XamlReader]::Parse($Xaml)
-foreach ($n in 'Nav', 'SysInfo', 'BtnLog', 'HomeView', 'HomeCount', 'HomeBar', 'HomeApps', 'HomeSnaps', 'HomePlan', 'HomeDisk', 'HomeDiskBar', 'HomeSmart', 'HomeStartup', 'HomeGpu', 'RebootBanner', 'BtnReboot2', 'UpdateBanner', 'UpdateText', 'BtnUpdate', 'DiagBanner', 'DiagList', 'BtnStart', 'BtnManual',
+foreach ($n in 'Nav', 'SysInfo', 'BtnLog', 'HomeView', 'HomeCount', 'HomeBar', 'HomeApps', 'HomeSnaps', 'HomePlan', 'HomeDisk', 'HomeDiskBar', 'HomeStartup', 'HomeGpu', 'RebootBanner', 'BtnReboot2', 'UpdateBanner', 'UpdateText', 'BtnUpdate', 'DiagBanner', 'DiagList', 'BtnStart', 'BtnManual', 'BtnHomeClean',
                'WizardView', 'WizList', 'WizCount', 'WizBack', 'WizNext', 'ListView', 'Heading', 'SubHeading', 'BtnSafe', 'PresetGame', 'PresetPriv', 'PresetLaptop', 'BtnResetWin', 'Search', 'SearchHint',
-               'ChipPending', 'ChipSafe', 'ChipReboot', 'List', 'HistoryView', 'HistSub', 'HistList', 'BtnHistClear', 'Loading', 'Footer', 'Status', 'BtnReboot', 'BtnReset', 'BtnApply',
+               'ChipPending', 'ChipSafe', 'ChipReboot', 'ChipExpert', 'List', 'HistoryView', 'HistSub', 'HistList', 'BtnHistClear', 'Loading', 'Footer', 'Status', 'BtnReboot', 'BtnReset', 'BtnApply',
                'Overlay', 'OvTitle', 'OvSub', 'OvBody', 'OvProgress', 'OvLeft', 'OvButtons',
-               'CleanView', 'CleanTotal', 'CleanDisk', 'CleanList', 'LeftoverList', 'DevList', 'CleanStatus', 'BtnSpace', 'BtnCleanMgr', 'BtnRescan', 'BtnClean',
+               'CleanView', 'CleanTotal', 'CleanDisk', 'CleanList', 'LeftoverList', 'DevList', 'CleanStatus', 'BtnCleanSafe', 'BtnSpace', 'BtnCleanMgr', 'BtnRescan', 'BtnClean',
                'StartupView', 'SuSummary', 'SuList', 'SuStatus', 'BtnSuRescan', 'BtnSuApply', 'SuSearch', 'SuSearchHint',
                'UninstallView', 'UnSearch', 'UnSearchHint', 'BtnUnMode', 'BtnUnSort', 'UnList', 'UnStatus', 'BtnUnRescan',
                'DriversView', 'DrvList', 'DrvStatus', 'BtnWuDrivers', 'BtnDevMgr', 'BtnDrvRescan', 'AppsView', 'AppsList', 'FixView', 'FixList', 'BtnProfSave', 'BtnProfLoad', 'Busy', 'BusyText', 'BusyBar', 'CleanBar', 'BtnReport') {
@@ -2821,12 +2967,25 @@ function Write-Log([string]$m) {
     $script:Status.Text = $m
     if ($script:Overlay.Visibility -eq 'Visible' -and $script:OvProgress.Visibility -eq 'Visible') { $script:OvSub.Text = $m }
 }
-function Test-Pending($it) { $it.Toggle -and $it.Toggle.IsEnabled -and ([bool]$it.Toggle.IsChecked -ne ($it.State -eq 'on')) }
+function Get-ToggleForApply($it, [bool]$apply) {
+    if ($it.Enables) { $apply } else { -not $apply }
+}
+function Get-WantApply($it) {
+    if (-not $it.Toggle) { return ($it.State -eq 'on') }
+    $chk = [bool]$it.Toggle.IsChecked
+    if ($it.Enables) { $chk } else { -not $chk }
+}
+function Test-Pending($it) { $it.Toggle -and $it.Toggle.IsEnabled -and ((Get-WantApply $it) -ne ($it.State -eq 'on')) }
 function Get-Verb($it, [switch]$Done) {
-    # «применить», а не «включить»: многие твики как раз отключают функцию Windows
+    $want = Get-WantApply $it
     if ($it.Appx) { $(if ($Done) { 'удалено' } else { 'удалить' }) }
-    elseif ($it.Toggle.IsChecked) { $(if ($Done) { 'применено' } else { 'применить' }) }
-    else { $(if ($Done) { 'возвращено как в Windows' } else { 'вернуть как в Windows' }) }
+    elseif ($it.Enables) {
+        if ($want) { $(if ($Done) { 'включено' } else { 'включить' }) }
+        else { $(if ($Done) { 'отключено (как в Windows)' } else { 'отключить (как в Windows)' }) }
+    } else {
+        if ($want) { $(if ($Done) { 'отключено' } else { 'отключить' }) }
+        else { $(if ($Done) { 'включено (как в Windows)' } else { 'включить (как в Windows)' }) }
+    }
 }
 
 #region Reboot flag (cleared by an actual reboot)
@@ -2888,6 +3047,57 @@ function Add-OvButton([string]$text, [scriptblock]$action, $param, [string]$styl
 }
 #endregion
 
+#region Floating info popup (Подробнее ▾ поверх карточек без сдвига вёрстки)
+$InfoPopupXaml = @'
+<Popup xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+       AllowsTransparency="True" StaysOpen="False" Placement="Bottom" VerticalOffset="6" HorizontalOffset="-8" PopupAnimation="Fade">
+ <Border Margin="8" MaxWidth="380" Background="#1A202B" BorderBrush="#355899" BorderThickness="1" CornerRadius="10" Padding="14,11">
+  <Border.Effect><DropShadowEffect BlurRadius="14" ShadowDepth="4" Opacity="0.55" Color="#000000"/></Border.Effect>
+  <StackPanel>
+   <TextBlock Name="T" FontSize="12.5" FontWeight="SemiBold" Foreground="#E6E8EB" TextWrapping="Wrap"/>
+   <TextBlock Name="D" FontSize="12" Foreground="#C9CED6" TextWrapping="Wrap" Margin="0,5,0,0"/>
+   <TextBlock Name="W" FontSize="11.5" TextWrapping="Wrap" Margin="0,6,0,0" Visibility="Collapsed"/>
+  </StackPanel>
+ </Border>
+</Popup>
+'@
+$script:InfoPopup = New-Xaml $InfoPopupXaml
+$script:InfoPopupTitle = $script:InfoPopup.Child.FindName('T')
+$script:InfoPopupDesc  = $script:InfoPopup.Child.FindName('D')
+$script:InfoPopupWarn  = $script:InfoPopup.Child.FindName('W')
+$script:InfoPopupLastTarget = $null
+$script:InfoPopupClosedAt = 0
+$script:InfoPopup.Add_Closed({
+    $script:InfoPopupClosedAt = [Environment]::TickCount
+})
+function Hide-InfoPopup {
+    if ($script:InfoPopup -and $script:InfoPopup.IsOpen) { $script:InfoPopup.IsOpen = $false }
+}
+function Show-InfoPopup($target, [string]$title, [string]$desc, [string]$warn = $null, [string]$warnColor = '#E3B341') {
+    if (-not $desc -and -not $warn) { return }
+    # Если только что закрыли кликом по этой же кнопке — не открывать повторно
+    if ($script:InfoPopupLastTarget -eq $target -and ([Environment]::TickCount - $script:InfoPopupClosedAt) -lt 250) {
+        $script:InfoPopupLastTarget = $null
+        return
+    }
+    $script:InfoPopup.IsOpen = $false
+    $script:InfoPopupTitle.Text = $title
+    $script:InfoPopupTitle.Visibility = $(if ($title) { 'Visible' } else { 'Collapsed' })
+    $script:InfoPopupDesc.Text = $desc
+    $script:InfoPopupDesc.Visibility = $(if ($desc) { 'Visible' } else { 'Collapsed' })
+    if ($warn) {
+        $script:InfoPopupWarn.Text = "⚠  $warn"
+        $script:InfoPopupWarn.Foreground = Brush $warnColor
+        $script:InfoPopupWarn.Visibility = 'Visible'
+    } else {
+        $script:InfoPopupWarn.Visibility = 'Collapsed'
+    }
+    $script:InfoPopup.PlacementTarget = $target
+    $script:InfoPopupLastTarget = $target
+    $script:InfoPopup.IsOpen = $true
+}
+#endregion
+
 #region Cards and list
 $script:ListBuilt = $false
 function Ensure-ListBuilt {
@@ -2900,7 +3110,11 @@ function Update-Card($it) {
     if (-not $it.Card) { return }
     $pending = Test-Pending $it
     if ($it.Appx -and $it.State -eq 'on') { $it.Toggle.IsEnabled = $false }
-    $txt = switch ($it.State) { 'on' { if ($it.Appx) { 'Удалено' } else { 'Применено' } } 'partial' { 'Применено частично' } default { if ($it.Appx) { 'Установлено' } else { 'Не применено' } } }
+    $txt = switch ($it.State) {
+        'on'      { if ($it.Appx) { 'Удалено' } elseif ($it.Enables) { 'Включено' } else { 'Отключено' } }
+        'partial' { if ($it.Enables) { 'Включено частично' } else { 'Отключено частично' } }
+        default   { if ($it.Appx) { 'Установлено' } elseif ($it.Enables) { 'Отключено в системе' } else { 'Включено в системе' } }
+    }
     $col = switch ($it.State) { 'on' { '#4ADE80' } 'partial' { '#E3B341' } default { '#6B7380' } }
     if ($pending) { $txt += "  →  будет: $(Get-Verb $it -Done)"; $col = '#7FA8FF' }
     $it.StatusTb.Text = $txt
@@ -2934,21 +3148,29 @@ function Update-View {
     foreach ($h in $script:Headers.Values) { $h.Visibility = 'Collapsed' }
     # видимые плитки раскладываем заново, иначе на месте скрытых остались бы дыры
     foreach ($g in $script:CatGrids.Values) { $g.Children.Clear() }
-    $shown = 0; $on = 0
+    $shown = 0; $on = 0; $hiddenExpert = 0
+    $showExpert = [bool]$script:ChipExpert.IsChecked
     foreach ($it in $script:Items) {
         $text = "$($it.Title) $($it.Short) $($it.Desc) $($it.Warn)"
-        $vis = ($all -or $it.Cat -eq $script:CurCat) -and
-               (-not $q -or $text.IndexOf($q, [StringComparison]::OrdinalIgnoreCase) -ge 0) -and
-               (-not $script:ChipPending.IsChecked -or $it.State -ne 'on') -and
-               (-not $script:ChipSafe.IsChecked -or $it.Impact -eq 'none') -and
-               (-not $script:ChipReboot.IsChecked -or $it.Reboot)
+        $baseVis = ($all -or $it.Cat -eq $script:CurCat) -and
+                   (-not $q -or $text.IndexOf($q, [StringComparison]::OrdinalIgnoreCase) -ge 0) -and
+                   (-not $script:ChipPending.IsChecked -or $it.State -ne 'on') -and
+                   (-not $script:ChipSafe.IsChecked -or $it.Impact -eq 'none') -and
+                   (-not $script:ChipReboot.IsChecked -or $it.Reboot)
+        $vis = $baseVis
+        if ($vis -and $it.Expert -and -not $showExpert -and -not $q -and -not (Test-Pending $it)) {
+            $vis = $false
+            $hiddenExpert++
+        }
         $it.Card.Visibility = $(if ($vis) { 'Visible' } else { 'Collapsed' })
         if ($vis) { $shown++; if ($it.State -eq 'on') { $on++ }; $script:Headers[$it.Cat].Visibility = 'Visible'; Add-Tile2 $script:CatGrids[$it.Cat] $it.Card }
     }
     $script:Heading.Text = $(if ($all) { 'Все настройки' } else { $script:CurCat })
-    $script:SubHeading.Text = $(if ($shown) { "Показано: $shown  ·  уже применено: $on" } else { 'Ничего не найдено. Попробуйте снять фильтры.' })
+    $sub = $(if ($shown) { "Показано: $shown  ·  настроено: $on" } else { 'Ничего не найдено. Попробуйте снять фильтры.' })
+    if ($hiddenExpert -gt 0) { $sub += "  ·  скрыто сложных: $hiddenExpert (включите «Сложные и системные»)" }
+    $script:SubHeading.Text = $sub
 }
-function Reset-Toggles { foreach ($it in $script:Items) { if ($it.Toggle) { $it.Toggle.IsChecked = ($it.State -eq 'on') } } }
+function Reset-Toggles { foreach ($it in $script:Items) { if ($it.Toggle) { $it.Toggle.IsChecked = Get-ToggleForApply $it ($it.State -eq 'on') } } }
 function Build-List {
     $byCat = @{}
     foreach ($it in $script:Items) {
@@ -2961,10 +3183,20 @@ function Build-List {
         $h = New-Xaml $HeaderXaml
         $h.FindName('L').Text = $cat.ToUpper()
         $all = $h.FindName('All'); $all.Style = $script:Styles.Link; $all.Tag = $cat
+        $all.Content = $(if ($cat -eq 'Приложения') { 'Удалить всё в разделе' } elseif (@($inCat | Where-Object { $_.Enables }).Count -gt 0) { 'Оптимизировать всё в разделе' } else { 'Отключить всё в разделе' })
         $all.Add_Click({
-            foreach ($x in $script:Items) { if ($x.Cat -eq $this.Tag -and $x.Card.Visibility -eq 'Visible' -and $x.Toggle.IsEnabled) { $x.Toggle.IsChecked = $true } }
+            foreach ($x in $script:Items) { if ($x.Cat -eq $this.Tag -and $x.Card.Visibility -eq 'Visible' -and $x.Toggle.IsEnabled) { $x.Toggle.IsChecked = Get-ToggleForApply $x $true } }
             Update-Pending
         })
+        if ($cat -eq 'Игры') {
+            $fsoBtn = New-Object Windows.Controls.Button
+            $fsoBtn.Content = 'FSO для игры…'
+            $fsoBtn.Style = $script:Styles.Link
+            $fsoBtn.Margin = '0,0,16,0'
+            $fsoBtn.ToolTip = 'Отключить полноэкранные оптимизации Windows для конкретной игры (.exe)'
+            $fsoBtn.Add_Click({ Show-FsoOverlay })
+            $h.FindName('RightBtns').Children.Insert(0, $fsoBtn)
+        }
         if (-not $script:Headers.Count) { $h.Margin = '2,0,4,10' }
         $script:Headers[$cat] = $h; [void]$script:List.Children.Add($h)
         $grid = New-Object Windows.Controls.Grid; $grid.Margin = '0,0,-10,0'
@@ -2973,23 +3205,106 @@ function Build-List {
         foreach ($it in $inCat) {
             $card = New-Xaml $CardXaml
             $card.FindName('T').Text = $it.Title
-            $card.FindName('Sh').Text = $it.Short
-            $card.FindName('D').Text = $it.Desc
+            $shortTxt = if ($it.Appx) {
+                'Выключите, чтобы удалить для текущего пользователя'
+            } elseif ($it.Short) {
+                $s = $it.Short
+                if ($s -cmatch '^[А-ЯЁ][а-яё]') { $s = $s.Substring(0, 1).ToLower($script:Ru) + $s.Substring(1) }
+                "$(if ($it.Enables) { 'При включении' } else { 'При отключении' }): $s"
+            } else { '' }
+            $card.FindName('Sh').Text = $shortTxt
             if ($it.Warn) { $w = $card.FindName('W'); $w.Text = "⚠  $($it.Warn)"; $w.Foreground = Brush $WarnColor[$it.Impact]; $w.Visibility = 'Visible' }
             $stripe = $card.FindName('Stripe'); $stripe.Background = Brush $ImpactColor[$it.Impact]; $stripe.ToolTip = $ImpactText[$it.Impact]
             if ($it.Reboot) { $card.FindName('Boot').Visibility = 'Visible' }
-            $more = $card.FindName('More'); $more.Style = $script:Styles.Link; $more.Tag = $card.FindName('D')
-            $more.Add_Click({
-                $open = $this.Tag.Visibility -ne 'Visible'
-                $this.Tag.Visibility = $(if ($open) { 'Visible' } else { 'Collapsed' })
-                $this.Content = $(if ($open) { 'Свернуть ▴' } else { 'Подробнее ▾' })
-            })
+            $more = $card.FindName('More'); $more.Style = $script:Styles.Link
+            if (-not $it.Desc) {
+                $more.Visibility = 'Collapsed'
+            } else {
+                $more.Tag = $it
+                $more.Add_Click({ Show-InfoPopup $this $this.Tag.Title $this.Tag.Desc })
+            }
             $cb = $card.FindName('C'); $cb.Style = $script:Styles.Toggle; $cb.Tag = $it
             $cb.Add_Click({ Update-Card $this.Tag; Update-Pending })
             $it.Card = $card; $it.Toggle = $cb; $it.StatusTb = $card.FindName('S')
             Add-Tile2 $grid $card
         }
     }
+}
+#endregion
+
+#region Per-game Fullscreen Optimizations (FSO)
+$script:FsoKey = 'HKCU:\Software\Microsoft\Windows NT\CurrentVersion\AppCompatFlags\Layers'
+function Get-FsoGames {
+    $out = New-Object System.Collections.Generic.List[object]
+    $k = try { Open-Key $script:FsoKey $false $false } catch { $null }
+    if (-not $k) { return $out.ToArray() }
+    try {
+        foreach ($n in $k.GetValueNames()) {
+            $raw = "$($k.GetValue($n))"
+            if ($raw -match '\bDISABLEDXMAXIMIZEDWINDOWEDMODE\b') {
+                $out.Add([pscustomobject]@{ Path = $n; Name = (Split-Path $n -Leaf); Raw = $raw })
+            }
+        }
+    } finally { $k.Close() }
+    $out.ToArray()
+}
+function Set-GameFso([string]$exePath, [bool]$disable) {
+    if (-not $exePath) { return }
+    $cur = Get-RegRaw $script:FsoKey $exePath
+    $tokens = New-Object System.Collections.Generic.List[string]
+    if ($cur -and $cur.Value) {
+        foreach ($t in ($cur.Value -split '\s+')) {
+            if ($t -and $t -ne '~' -and $t -ine 'DISABLEDXMAXIMIZEDWINDOWEDMODE') { $tokens.Add($t) }
+        }
+    }
+    if ($disable) {
+        $tokens.Add('DISABLEDXMAXIMIZEDWINDOWEDMODE')
+        Set-Reg $script:FsoKey $exePath ('~ ' + ($tokens -join ' ')) 'String'
+    } elseif ($tokens.Count) {
+        Set-Reg $script:FsoKey $exePath ('~ ' + ($tokens -join ' ')) 'String'
+    } else {
+        Remove-Reg $script:FsoKey $exePath
+    }
+}
+function Show-FsoOverlay {
+    Show-Overlay 'Полноэкранные оптимизации (FSO) для игры' 'Отключение FSO для конкретной игры иногда снижает задержку ввода в полноэкранном режиме, не ломая HDR и Alt+Tab в остальных программах.'
+    $games = @(Get-FsoGames)
+    if (-not $games.Count) {
+        Add-OvText 'Пока не добавлено ни одной игры.' '#8B93A1' 13 '0,4,0,6'
+    } else {
+        foreach ($g in $games) {
+            $card = New-Object Windows.Controls.Border
+            $card.CornerRadius = 8; $card.Background = Brush '#171B22'; $card.BorderBrush = Brush '#232831'; $card.BorderThickness = 1; $card.Padding = '12,8'; $card.Margin = '0,0,0,6'
+            $row = New-Object Windows.Controls.Grid
+            $c1 = New-Object Windows.Controls.ColumnDefinition; $c1.Width = '*'
+            $c2 = New-Object Windows.Controls.ColumnDefinition; $c2.Width = 'Auto'
+            [void]$row.ColumnDefinitions.Add($c1); [void]$row.ColumnDefinitions.Add($c2)
+            $sp = New-Object Windows.Controls.StackPanel; $sp.VerticalAlignment = 'Center'
+            $nm = New-Object Windows.Controls.TextBlock; $nm.Text = $g.Name; $nm.FontSize = 13; $nm.FontWeight = 'SemiBold'; $nm.Foreground = Brush '#E6E8EB'
+            $pt = New-Object Windows.Controls.TextBlock; $pt.Text = $g.Path; $pt.FontSize = 11; $pt.Foreground = Brush '#8B93A1'; $pt.TextTrimming = 'CharacterEllipsis'; $pt.ToolTip = $g.Path
+            [void]$sp.Children.Add($nm); [void]$sp.Children.Add($pt)
+            $btn = New-AppButton 'Вернуть' $g.Path 'Btn' {
+                Set-GameFso $this.Tag $false
+                Write-Log "FSO возвращён для: $($this.Tag)"
+                Show-FsoOverlay
+            }
+            $btn.Padding = '10,4'; $btn.FontSize = 11.5; $btn.Margin = '10,0,0,0'
+            [Windows.Controls.Grid]::SetColumn($btn, 1)
+            [void]$row.Children.Add($sp); [void]$row.Children.Add($btn)
+            $card.Child = $row
+            [void]$script:OvBody.Children.Add($card)
+        }
+    }
+    Add-OvButton 'Закрыть' { Hide-Overlay } $null
+    Add-OvButton 'Выбрать игру (.exe)…' {
+        $dlg = New-Object Microsoft.Win32.OpenFileDialog
+        $dlg.Filter = 'Игры и программы (*.exe)|*.exe'
+        if ($dlg.ShowDialog($script:Win)) {
+            Set-GameFso $dlg.FileName $true
+            Write-Log "FSO отключён для: $($dlg.FileName)"
+            Show-FsoOverlay
+        }
+    } $null 'Primary'
 }
 #endregion
 
@@ -3022,6 +3337,7 @@ function Start-FadeIn($el) {
     $tt.BeginAnimation([Windows.Media.TranslateTransform]::YProperty, (New-Object Windows.Media.Animation.DoubleAnimation -Property @{ From = 8; To = 0; Duration = $dur; EasingFunction = $ease }))
 }
 function Show-View([string]$v) {
+    Hide-InfoPopup
     $script:CurView = $v
     $views = @{ home = $script:HomeView; wizard = $script:WizardView; list = $script:ListView; history = $script:HistoryView; clean = $script:CleanView; uninstall = $script:UninstallView; startup = $script:StartupView; drivers = $script:DriversView; apps = $script:AppsView; fixes = $script:FixView }
     foreach ($k in $views.Keys) { $views[$k].Visibility = $(if ($k -eq $v) { 'Visible' } else { 'Collapsed' }) }
@@ -3111,8 +3427,8 @@ function Update-Home {
         $script:HomeStartup.Text = "$onSu активных из $($script:StartupItems.Count)"
     }
     if (-not $script:HomeHealthDone -and -not $script:BgJobs['homehealth']) {
-        $script:HomeStartup.Text = '…'; $script:HomeGpu.Text = '…'; $script:HomeSmart.Text = 'SMART: …'
-        $fns = @('Get-StartupItems', 'Get-ApprovedMap', 'Open-Key', 'Get-RegRaw', 'Resolve-CommandExe', 'Get-AgeMonths', 'Format-Age', 'Get-HomeBottlenecks')
+        $script:HomeStartup.Text = '…'; $script:HomeGpu.Text = '…'
+        $fns = @('Get-StartupItems', 'Get-ApprovedMap', 'Open-Key', 'Get-RegRaw', 'Format-RegVal', 'Resolve-CommandExe', 'Get-AgeMonths', 'Format-Age', 'Get-HomeBottlenecks')
         Start-Bg 'homehealth' $fns @{ RunKeys = $script:RunKeys; StartupFolders = $script:StartupFolders; SuOffExt = $SuOffExt } {
             param($sync)
             $su = @(Get-StartupItems)
@@ -3126,26 +3442,8 @@ function Update-Home {
                     $gpuTxt = "$($gpu.Name)$(if ($age) { " ($age)" })"
                 }
             } catch {}
-            $smartTxt = ''; $smartCol = '#8B93A1'
-            try {
-                $drv = $env:SystemDrive.TrimEnd(':')
-                $pd = Get-Partition -DriveLetter $drv -ErrorAction Stop | Get-Disk -ErrorAction Stop | Get-PhysicalDisk -ErrorAction Stop | Select-Object -First 1
-                if ($pd) {
-                    $rel = $pd | Get-StorageReliabilityCounter -ErrorAction SilentlyContinue
-                    $parts = New-Object System.Collections.ArrayList
-                    if ($pd.MediaType -and $pd.MediaType -ne 'Unspecified') { [void]$parts.Add("$($pd.MediaType)") }
-                    if ($rel -and $null -ne $rel.Temperature -and $rel.Temperature -gt 0) { [void]$parts.Add("$($rel.Temperature) °C") }
-                    if ($rel -and $null -ne $rel.Wear) { [void]$parts.Add("износ $($rel.Wear)%") }
-                    $hl = $(if ($pd.HealthStatus -eq 'Healthy') { 'ОК' } else { "$($pd.HealthStatus)" })
-                    [void]$parts.Add($hl)
-                    $smartTxt = $parts -join ' · '
-                    if ($pd.HealthStatus -ne 'Healthy' -or ($rel -and ($rel.Wear -ge 80 -or $rel.Temperature -ge 65))) { $smartCol = '#FF7B72' }
-                    elseif ($rel -and ($rel.Wear -ge 50 -or $rel.Temperature -ge 55)) { $smartCol = '#F2CC60' }
-                    else { $smartCol = '#7EE2A0' }
-                }
-            } catch {}
             $diag = @(Get-HomeBottlenecks)
-            @{ SuText = "$suOn активных из $($su.Count)"; GpuText = $gpuTxt; SmartText = $smartTxt; SmartColor = $smartCol; Diag = $diag }
+            @{ SuText = "$suOn активных из $($su.Count)"; GpuText = $gpuTxt; Diag = $diag }
         } $null {
             param($s)
             $script:HomeHealthDone = $true
@@ -3153,8 +3451,6 @@ function Update-Home {
                 $r = $s.Result[0]
                 $script:HomeStartup.Text = $r.SuText
                 $script:HomeGpu.Text = $r.GpuText
-                $script:HomeSmart.Text = $(if ($r.SmartText) { "SMART: $($r.SmartText)" } else { 'SMART: недоступно' })
-                if ($r.SmartColor) { $script:HomeSmart.Foreground = Brush $r.SmartColor }
                 $script:DiagList.Children.Clear()
                 $items = @($r.Diag)
                 if ($items.Count) {
@@ -3181,7 +3477,7 @@ function Update-Home {
                     $script:DiagBanner.Visibility = 'Collapsed'
                 }
             } else {
-                $script:HomeStartup.Text = '—'; $script:HomeGpu.Text = '—'; $script:HomeSmart.Text = 'SMART: —'
+                $script:HomeStartup.Text = '—'; $script:HomeGpu.Text = '—'
             }
         }
     }
@@ -3200,7 +3496,7 @@ function Invoke-Preset([string]$kind) {
         if ($it.Appx -or -not $it.Toggle -or -not $it.Toggle.IsEnabled) { continue }
         $safeHit = ($kind -eq 'privacy' -and $it.Cat -eq 'Приватность' -and $it.Impact -eq 'none') -or
                    ($kind -ne 'privacy' -and $it.Impact -eq 'none' -and $it.Auto)
-        if ($safeHit -or ($extra -contains $it.Id)) { $it.Toggle.IsChecked = $true }
+        if ($safeHit -or ($extra -contains $it.Id)) { $it.Toggle.IsChecked = Get-ToggleForApply $it $true }
     }
     Update-Pending
     Show-Review
@@ -3210,8 +3506,8 @@ function Invoke-ResetToWindows {
     $cnt = 0
     foreach ($it in $script:Items) {
         if ($it.Appx -or -not $it.Toggle) { continue }
-        if ($it.State -ne 'off') { $it.Toggle.IsChecked = $false; $cnt++ }
-        else { $it.Toggle.IsChecked = $false }
+        $it.Toggle.IsChecked = Get-ToggleForApply $it $false
+        if (Test-Pending $it) { $cnt++ }
     }
     Update-Pending
     if ($cnt -eq 0) {
@@ -3270,8 +3566,8 @@ function Complete-Wizard {
     $want = Get-PlanWant $script:Answers
     foreach ($it in $script:Items) {
         if (-not $it.Toggle.IsEnabled) { continue }
-        if ($want.ContainsKey($it.Id)) { $it.Toggle.IsChecked = $want[$it.Id] }
-        else { $it.Toggle.IsChecked = ($it.State -eq 'on') }
+        if ($want.ContainsKey($it.Id)) { $it.Toggle.IsChecked = Get-ToggleForApply $it $want[$it.Id] }
+        else { $it.Toggle.IsChecked = Get-ToggleForApply $it ($it.State -eq 'on') }
     }
     Update-Pending
     Show-Review
@@ -3294,13 +3590,14 @@ function Show-Review {
         if (-not $inCat.Count) { continue }
         Add-OvText $c.ToUpper() '#6B7380' 11 '0,8,0,6' -Bold
         foreach ($it in $inCat) {
-            $dot = $(if ($it.Toggle.IsChecked) { $ImpactColor[$it.Impact] } else { '#6B7380' })
-            # для применяемых — что получится (Short с карточки), а не глагол, который легко понять наоборот
-            $tail = $(if ($it.Toggle.IsChecked -and -not $it.Appx -and $it.Short) { $it.Short } else { Get-Verb $it })
+            $wantApply = Get-WantApply $it
+            $dot = $(if ($wantApply) { $ImpactColor[$it.Impact] } else { '#6B7380' })
+            # для применяемых — действие и что получится (Short с карточки), чтобы не понять наоборот
+            $tail = $(if ($wantApply -and -not $it.Appx -and $it.Short) { "$(Get-Verb $it) — $($it.Short)" } else { Get-Verb $it })
             Add-OvLine $it.Title "  —  $tail" $dot
         }
     }
-    $on = @($changes | Where-Object { $_.Toggle.IsChecked -and $_.Warn -and -not $_.Appx })
+    $on = @($changes | Where-Object { (Get-WantApply $_) -and $_.Warn -and -not $_.Appx })
     $breaks = @($on | Where-Object { $_.Impact -eq 'breaks' } | ForEach-Object { $_.Warn })
     $minor = @($on | Where-Object { $_.Impact -eq 'minor' } | ForEach-Object { $_.Warn })
     if ($breaks.Count) { Add-OvBox 'Перестанет работать' $breaks '#2A1414' '#6B2A2A' '#FF9B94' }
@@ -3323,13 +3620,20 @@ function New-RestorePoint([string]$desc) {
     # Windows создаёт максимум одну точку за 24 часа; frequency=0 снимает лимит на время вызова
     $srKey = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\SystemRestore'
     $freqPrev = Get-RegRaw $srKey 'SystemRestorePointCreationFrequency'
-    $freqSet = $freqPrev -and $freqPrev.Value -ne '0'
-    if ($freqSet) { try { Set-Reg $srKey 'SystemRestorePointCreationFrequency' 0 'DWord' } catch { $freqSet = $false } }
+    $freqChanged = (-not $freqPrev) -or ($freqPrev.Value -ne '0')
+    if ($freqChanged) { try { Set-Reg $srKey 'SystemRestorePointCreationFrequency' 0 'DWord' } catch { $freqChanged = $false } }
     $w = $null; $err = $null
     try { Checkpoint-Computer -Description $desc -RestorePointType MODIFY_SETTINGS -ErrorAction Stop -WarningVariable w -WarningAction SilentlyContinue }
     catch { $err = $_.Exception.Message }
+    finally {
+        if ($freqChanged) {
+            try {
+                if ($freqPrev) { Set-Reg $srKey 'SystemRestorePointCreationFrequency' $freqPrev.Value $freqPrev.Kind }
+                else { Remove-Reg $srKey 'SystemRestorePointCreationFrequency' }
+            } catch {}
+        }
+    }
     if ($w) { $err = "$w" }
-    if ($freqSet) { try { Set-Reg $srKey 'SystemRestorePointCreationFrequency' $freqPrev.Value $freqPrev.Kind } catch {} }
     $err
 }
 function Confirm-HomeRestore {
@@ -3356,14 +3660,14 @@ function Invoke-Changes($changes, [bool]$restore) {
         }
     }
     Update-TaskCache
-    $snap = @($changes | ForEach-Object { Get-Snapshot $_ ([bool]$_.Toggle.IsChecked) })
+    $snap = @($changes | ForEach-Object { Get-Snapshot $_ (Get-WantApply $_) })
     $file = Join-Path $script:DataDir ('snapshot-{0:yyyyMMdd-HHmmss}.json' -f (Get-Date))
     ConvertTo-Json -InputObject $snap -Depth 6 | Set-Content -Path $file -Encoding UTF8
     $ok = @(); $bad = @(); $reboot = $false; $i = 0
     foreach ($it in $changes) {
-        $i++; $en = [bool]$it.Toggle.IsChecked
+        $i++; $en = Get-WantApply $it
         $script:OvProgress.Value = 100 * $i / $changes.Count
-        Write-Log ('{0}: {1}' -f $(if ($en) { 'Применяю' } else { 'Возвращаю' }), $it.Title); Pump
+        Write-Log ('{0}: {1}' -f $(if ($en) { if ($it.Appx) { 'Удаляю' } elseif ($it.Enables) { 'Включаю' } else { 'Отключаю' } } else { 'Возвращаю' }), $it.Title); Pump
         try { Set-TweakState $it $en; $ok += "$($it.Title)  —  $(Get-Verb $it -Done)"; if ($it.Reboot) { $reboot = $true } }
         catch { $bad += "$($it.Title): $($_.Exception.Message)"; Write-Log "Ошибка «$($it.Title)»: $($_.Exception.Message)" }
     }
@@ -3473,6 +3777,8 @@ function Invoke-Undo([string]$path) {
     }
     $f = Get-Item $path
     Rename-Item -Path $path -NewName ($f.Name -replace '^snapshot-', 'restored-')
+    if (@($entries | Where-Object { $_.Id -like 'startup:*' }).Count) { $script:StartupBuilt = $false }
+    if (@($entries | Where-Object { $_.Id -eq 'fix:dns' }).Count -and $script:FixBuilt -and $script:DnsLabel) { $script:DnsLabel.Text = Get-DnsLabel }
     Update-Caches; Update-States; Reset-Toggles; Update-Pending
     if ($reboot) { Set-RebootPending }
     Write-Log "Откат: восстановлено $($ok.Count), ошибок $($bad.Count)"
@@ -3487,7 +3793,7 @@ function Export-Profile {
     if (-not $dlg.ShowDialog($script:Win)) { return }
     Ensure-ListBuilt
     $sel = [ordered]@{}
-    foreach ($it in $script:Items) { if ($it.Toggle) { $sel[$it.Id] = [bool]$it.Toggle.IsChecked } }
+    foreach ($it in $script:Items) { if ($it.Toggle) { $sel[$it.Id] = Get-WantApply $it } }
     ConvertTo-Json -InputObject ([ordered]@{ App = 'OknoTune'; Version = 1; Items = $sel }) -Depth 4 | Set-Content -Path $dlg.FileName -Encoding UTF8
     Write-Log "Профиль сохранён: $($dlg.FileName) (настроек: $($sel.Count))"
 }
@@ -3501,10 +3807,10 @@ function Import-Profile {
     $n = 0
     foreach ($pr in $p.Items.PSObject.Properties) {
         $it = $script:ItemsById[$pr.Name]
-        if ($it -and $it.Toggle -and $it.Toggle.IsEnabled) { $it.Toggle.IsChecked = [bool]$pr.Value; $n++ }
+        if ($it -and $it.Toggle -and $it.Toggle.IsEnabled) { $it.Toggle.IsChecked = Get-ToggleForApply $it ([bool]$pr.Value); $n++ }
     }
     Update-Pending; Update-View
-    Write-Log "Профиль загружен: отмечено настроек $n. Проверьте и нажмите «Проверить и применить»"
+    Write-Log "Профиль загружен: загружено настроек $n. Проверьте и нажмите «Проверить и применить»"
 }
 #endregion
 
@@ -3527,7 +3833,7 @@ function Get-WinLabel {
 function Get-ReportUrl([string]$log) {
     # раздел — по текущей вкладке; значения должны совпадать с пунктами списка в форме
     $section = switch ($script:CurView) { { $_ -in 'home', 'wizard' } { 'Главное окно' } 'list' { 'Настройки' }
-        { $_ -in 'clean', 'startup', 'drivers', 'fixes', 'apps' } { 'Инструменты' } default { 'Другое' } }
+        { $_ -in 'clean', 'uninstall', 'startup', 'drivers', 'fixes', 'apps' } { 'Инструменты' } default { 'Другое' } }
     $q = "usp=pp_url&$($FeedbackFields.Section)=$([Uri]::EscapeDataString($section))&$($FeedbackFields.Version)=$([Uri]::EscapeDataString($script:Version))&$($FeedbackFields.Windows)=$([Uri]::EscapeDataString((Get-WinLabel)))"
     # в ссылку — только конец журнала: длину адреса ограничивает браузер; полный журнал уходит в буфер обмена
     $tail = @($log -split "`n"); $take = $tail.Count
@@ -3565,10 +3871,7 @@ $CleanXaml = @'
     <TextBlock Name="WarnIcon" Text="⚠" FontSize="11" Margin="6,0,0,0" VerticalAlignment="Center" Visibility="Collapsed"/>
     <Button Name="More" Content="Подробнее ▾" Margin="8,0,0,0" VerticalAlignment="Center"/>
    </WrapPanel>
-   <StackPanel Name="Details" Margin="0,4,0,0" Visibility="Collapsed">
-    <TextBlock Name="D" TextWrapping="Wrap" Foreground="#8B93A1" FontSize="11"/>
-    <TextBlock Name="W" TextWrapping="Wrap" FontSize="11" Margin="0,3,0,0" Visibility="Collapsed"/>
-   </StackPanel>
+   <TextBlock Name="Sh" TextWrapping="Wrap" Foreground="#9AA4B5" FontSize="11" Margin="0,2,0,0"/>
   </StackPanel>
   <TextBlock Name="Sz" Grid.Column="2" FontSize="12.5" FontWeight="SemiBold" Foreground="#E6E8EB" VerticalAlignment="Center" Margin="8,0,8,0" MinWidth="60" TextAlignment="Right"/>
   <CheckBox Name="C" Grid.Column="3" VerticalAlignment="Center" Margin="4,0,10,0"/>
@@ -3626,22 +3929,25 @@ function Update-CleanSizes {
         Update-CleanTotal
     }
 }
+function Select-CleanSafe {
+    foreach ($c in $script:CleanItems) { if ($c.Toggle) { $c.Toggle.IsChecked = ($c.Impact -eq 'none') } }
+    Update-CleanTotal
+}
 function Build-Clean {
     $script:CleanList.Children.Clear()
     foreach ($c in $script:CleanItems) {
         $card = New-Xaml $CleanXaml
         $card.FindName('T').Text = $c.Title
-        $card.FindName('D').Text = $c.Desc
+        $shTb = $card.FindName('Sh')
+        if ($c.Short) { $shTb.Text = $c.Short } else { $shTb.Visibility = 'Collapsed' }
         $more = $card.FindName('More'); $more.Style = $script:Styles.Link; $more.FontSize = 10.5
-        $more.Tag = $card.FindName('Details')
-        $more.Add_Click({
-            $det = $this.Tag
-            $open = $det.Visibility -ne 'Visible'
-            $det.Visibility = $(if ($open) { 'Visible' } else { 'Collapsed' })
-            $this.Content = $(if ($open) { 'Свернуть ▴' } else { 'Подробнее ▾' })
-        })
+        if (-not $c.Desc -and -not $c.Warn) {
+            $more.Visibility = 'Collapsed'
+        } else {
+            $more.Tag = $c
+            $more.Add_Click({ $c = $this.Tag; Show-InfoPopup $this $c.Title $c.Desc $c.Warn $WarnColor[$c.Impact] })
+        }
         if ($c.Warn) {
-            $w = $card.FindName('W'); $w.Text = "⚠  $($c.Warn)"; $w.Foreground = Brush $WarnColor[$c.Impact]; $w.Visibility = 'Visible'
             $wi = $card.FindName('WarnIcon'); $wi.Foreground = Brush $WarnColor[$c.Impact]; $wi.ToolTip = $c.Warn; $wi.Visibility = 'Visible'
         }
         $card.FindName('Stripe').Background = Brush $ImpactColor[$c.Impact]
@@ -3694,7 +4000,6 @@ $CleanActionXaml = @'
     <Button Name="More" Content="Подробнее ▾" Margin="8,0,0,0" VerticalAlignment="Center"/>
    </WrapPanel>
    <TextBlock Name="T" FontSize="12.5" FontWeight="SemiBold" Foreground="#E6E8EB" TextWrapping="Wrap" Margin="0,1,0,0"/>
-   <TextBlock Name="D" FontSize="11" Foreground="#8B93A1" TextWrapping="Wrap" Margin="0,4,0,0" Visibility="Collapsed"/>
   </StackPanel>
   <StackPanel Name="Btns" Grid.Column="2" VerticalAlignment="Center" Margin="4,7,10,7"/>
  </Grid>
@@ -3703,16 +4008,13 @@ $CleanActionXaml = @'
 function New-CleanActionCard($d, [scriptblock]$onClick) {
     $card = New-Xaml $CleanActionXaml
     $card.FindName('K').Text = $d.Kind.ToUpper(); $card.FindName('T').Text = $d.Title
-    $dTb = $card.FindName('D'); $dTb.Text = $d.Details
     $more = $card.FindName('More'); $more.Style = $script:Styles.Link; $more.FontSize = 10.5
-    if (-not $d.Details) { $more.Visibility = 'Collapsed' }
-    $more.Tag = $dTb
-    $more.Add_Click({
-        $tb = $this.Tag
-        $open = $tb.Visibility -ne 'Visible'
-        $tb.Visibility = $(if ($open) { 'Visible' } else { 'Collapsed' })
-        $this.Content = $(if ($open) { 'Свернуть ▴' } else { 'Подробнее ▾' })
-    })
+    if (-not $d.Details) {
+        $more.Visibility = 'Collapsed'
+    } else {
+        $more.Tag = $d
+        $more.Add_Click({ $d = $this.Tag; Show-InfoPopup $this $d.Kind $d.Details })
+    }
     $card.FindName('Stripe').Background = Brush $(if ($d.Items.Count) { '#D29922' } else { '#3FB950' })
     if ($d.Items.Count) {
         $btn = New-AppButton 'Выбрать' $d 'Primary' $onClick
@@ -4186,7 +4488,11 @@ function Build-Startup {
         $card.FindName('Stripe').Background = Brush $(if ($it.Missing) { '#F85149' } elseif ($it.OknoTuneOff) { '#6B7380' } elseif ($it.TmOff) { '#D29922' } else { '#3FB950' })
         if ($it.Missing) { $card.FindName('MissBadge').Visibility = 'Visible' }
         $openBtn = $card.FindName('OpenBtn')
-        if ($it.ExePath -and (Test-Path -LiteralPath $it.ExePath)) {
+        $exeOk = $false
+        if ($it.ExePath -and -not $it.Missing) {
+            $exeOk = try { Test-Path -LiteralPath $it.ExePath -ErrorAction SilentlyContinue } catch { $false }
+        }
+        if ($exeOk) {
             $openBtn.Style = $script:Styles.Btn; $openBtn.Padding = '7,4'; $openBtn.FontSize = 12
             $openBtn.Tag = $it.ExePath; $openBtn.Visibility = 'Visible'
             $openBtn.Add_Click({ Start-Process explorer.exe -ArgumentList "/select,`"$($this.Tag)`"" })
@@ -4332,7 +4638,7 @@ function Invoke-UninstallApp($app) {
         $pkgPath = Join-Path $env:LOCALAPPDATA ("Packages\" + $app.PackageFamilyName)
         if ($app.PackageFamilyName -and (Test-Path -LiteralPath $pkgPath)) {
             $item = Get-Item -LiteralPath $pkgPath -Force -ErrorAction SilentlyContinue
-            $sz = [long](@(Get-FilesSafe $pkgPath) | Measure-Object Length -Sum).Sum
+            $sz = [WT.FastFs]::GetDirSize($pkgPath, 0)
             $fObj = @{ Kind = 'msix'; Name = $app.PackageFamilyName; Path = $pkgPath; Root = 'Packages (MSIX)'; Size = $sz; LastWrite = $(if ($item) { $item.LastWriteTime.ToString('dd.MM.yyyy') } else { '-' }); Checked = $true }
             Show-PickOverlay @{
                 Title = "Остатки после $($app.Name)"
@@ -4833,7 +5139,6 @@ $FixTileXaml = @'
     <Button Name="More" Content="Подробнее ▾" Margin="8,0,0,0" VerticalAlignment="Center"/>
    </WrapPanel>
    <TextBlock Name="T" FontSize="12.5" FontWeight="SemiBold" Foreground="#E6E8EB" TextWrapping="Wrap" Margin="0,1,0,0"/>
-   <TextBlock Name="D" FontSize="11" Foreground="#8B93A1" TextWrapping="Wrap" Margin="0,4,0,0" Visibility="Collapsed"/>
   </StackPanel>
   <StackPanel Name="Btns" Grid.Column="2" VerticalAlignment="Center" Margin="4,7,10,7"/>
  </Grid>
@@ -4850,14 +5155,15 @@ function Add-FixGroup([string]$text, [int]$cols = 2) {
 }
 function New-FixTile($grid, [string]$kind, [string]$title, [string]$desc, [string]$color) {
     $tile = New-Xaml $FixTileXaml
-    $tile.FindName('K').Text = $kind; $tile.FindName('T').Text = $title; $dTb = $tile.FindName('D'); $dTb.Text = $desc
+    $tile.FindName('K').Text = $kind; $tile.FindName('T').Text = $title
     $tile.FindName('Stripe').Background = Brush $color
-    $more = $tile.FindName('More'); $more.Style = $script:Styles.Link; $more.FontSize = 10.5; $more.Tag = $dTb
-    $more.Add_Click({
-        $open = $this.Tag.Visibility -ne 'Visible'
-        $this.Tag.Visibility = $(if ($open) { 'Visible' } else { 'Collapsed' })
-        $this.Content = $(if ($open) { 'Свернуть ▴' } else { 'Подробнее ▾' })
-    })
+    $more = $tile.FindName('More'); $more.Style = $script:Styles.Link; $more.FontSize = 10.5
+    if (-not $desc) {
+        $more.Visibility = 'Collapsed'
+    } else {
+        $more.Tag = @{ Title = $title; Desc = $desc }
+        $more.Add_Click({ Show-InfoPopup $this $this.Tag.Title $this.Tag.Desc })
+    }
     [void]$grid.Children.Add($tile)
     $tile
 }
@@ -4942,7 +5248,7 @@ function Initialize-Ui {
     $script:Loading.Visibility = 'Collapsed'
     Update-Pending
     Select-Nav 'home'
-    Write-Log "Настроек: $($script:Items.Count) · применено: $(@($script:Items | Where-Object { $_.State -eq 'on' }).Count)"
+    Write-Log "Настроек: $($script:Items.Count) · настроено: $(@($script:Items | Where-Object { $_.State -eq 'on' }).Count)"
 }
 
 $script:Nav.Add_SelectionChanged({
@@ -4952,9 +5258,9 @@ $script:Nav.Add_SelectionChanged({
     else { $script:CurCat = $tag; Show-View 'list' }
 })
 $script:Search.Add_TextChanged({ $script:SearchHint.Visibility = $(if ($script:Search.Text) { 'Collapsed' } else { 'Visible' }); if ($script:Items) { Update-View } })
-foreach ($chip in $script:ChipPending, $script:ChipSafe, $script:ChipReboot) { $chip.Add_Click({ Update-View }) }
+foreach ($chip in $script:ChipPending, $script:ChipSafe, $script:ChipReboot, $script:ChipExpert) { $chip.Add_Click({ Update-View }) }
 $script:BtnSafe.Add_Click({
-    foreach ($it in $script:Items) { if ($it.Impact -eq 'none' -and $it.Card.Visibility -eq 'Visible' -and $it.State -ne 'on') { $it.Toggle.IsChecked = $true } }
+    foreach ($it in $script:Items) { if ($it.Impact -eq 'none' -and $it.Card.Visibility -eq 'Visible' -and $it.State -ne 'on' -and $it.Toggle.IsEnabled) { $it.Toggle.IsChecked = Get-ToggleForApply $it $true } }
     Update-Pending
 })
 $script:BtnReset.Add_Click({ Reset-Toggles; Update-Pending })
@@ -4965,6 +5271,7 @@ $script:BtnReboot.Add_Click({ Invoke-Reboot })
 $script:BtnReboot2.Add_Click({ Invoke-Reboot })
 $script:BtnStart.Add_Click({ Start-Wizard })
 $script:BtnManual.Add_Click({ Select-Nav 'Все' })
+$script:BtnHomeClean.Add_Click({ Select-Nav 'clean' })
 # плитки главной: Tag — тег пункта меню
 $script:HomeView.AddHandler([Windows.Controls.Primitives.ButtonBase]::ClickEvent, [Windows.RoutedEventHandler]{
     param($s, $e) $t = $e.OriginalSource.Tag
@@ -4975,6 +5282,7 @@ $script:WizNext.Add_Click({ Complete-Wizard })
 $script:BtnLog.Add_Click({ Start-Process explorer.exe $script:DataDir })
 $script:BtnReport.Add_Click({ Confirm-Report })
 $script:BtnClean.Add_Click({ Confirm-Clean })
+$script:BtnCleanSafe.Add_Click({ Select-CleanSafe })
 $script:BtnSpace.Add_Click({ Show-SpaceAnalyzer })
 $script:BtnRescan.Add_Click({ Update-CleanSizes })
 $script:BtnCleanMgr.Add_Click({ Start-Process cleanmgr.exe })
@@ -5007,7 +5315,9 @@ $script:BtnUpdate.Add_Click({
 })
 $script:Win.Add_PreviewKeyDown({
     param($s, $e)
-    if ($e.Key -eq [Windows.Input.Key]::Escape -and $script:Overlay.Visibility -eq 'Visible' -and $script:OvProgress.Visibility -ne 'Visible') {
+    if ($e.Key -eq [Windows.Input.Key]::Escape -and $script:InfoPopup.IsOpen) {
+        Hide-InfoPopup; $e.Handled = $true
+    } elseif ($e.Key -eq [Windows.Input.Key]::Escape -and $script:Overlay.Visibility -eq 'Visible' -and $script:OvProgress.Visibility -ne 'Visible') {
         Hide-Overlay; $e.Handled = $true
     } elseif ($e.Key -eq [Windows.Input.Key]::F -and ([Windows.Input.Keyboard]::Modifiers -band [Windows.Input.ModifierKeys]::Control)) {
         if ($script:Overlay.Visibility -eq 'Visible' -and $script:PickState -and $script:PickState.Q) { [void]$script:PickState.Q.Focus(); $e.Handled = $true }
@@ -5040,6 +5350,7 @@ function Start-UpdateCheck {
     if ($Snapshot -or $Selftest -or $script:BgJobs['updatecheck']) { return }
     Start-Bg 'updatecheck' @() @{ CurVer = $script:Version } {
         param($sync)
+        $wc = $null; $sha = $null
         try {
             [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor 3072
             $wc = New-Object Net.WebClient
@@ -5050,18 +5361,18 @@ function Start-UpdateCheck {
             if (-not $m.Success) { return $null }
             $remVer = [version]$m.Groups[1].Value
             if ($remVer -le [version]$CurVer) { return $null }
-            $shaText = $null
-            try { $shaText = $wc.DownloadString('https://github.com/equ1pt/OknoTune/releases/latest/download/OknoTune.ps1.sha256') } catch {}
-            if ($shaText) {
-                $hm = [regex]::Match($shaText, '([0-9a-fA-F]{64})')
-                if ($hm.Success) {
-                    $sha = [Security.Cryptography.SHA256]::Create()
-                    $actual = ($sha.ComputeHash($psBytes) | ForEach-Object { $_.ToString('x2') }) -join ''
-                    if ($actual -ine $hm.Groups[1].Value) { return $null }
-                }
-            }
+            $shaText = $wc.DownloadString('https://github.com/equ1pt/OknoTune/releases/latest/download/OknoTune.ps1.sha256')
+            $hm = [regex]::Match($shaText, '([0-9a-fA-F]{64})')
+            if (-not $hm.Success) { return $null }
+            $sha = [Security.Cryptography.SHA256]::Create()
+            $actual = ($sha.ComputeHash($psBytes) | ForEach-Object { $_.ToString('x2') }) -join ''
+            if ($actual -ine $hm.Groups[1].Value) { return $null }
             @{ Ver = $remVer.ToString(); Bytes = $psBytes }
         } catch { $null }
+        finally {
+            if ($sha) { $sha.Dispose() }
+            if ($wc) { $wc.Dispose() }
+        }
     } $null {
         param($s)
         if (-not $s.Error -and $s.Result -and $s.Result.Count -and $s.Result[0]) {
